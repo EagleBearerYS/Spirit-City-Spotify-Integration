@@ -1,66 +1,199 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#111b1d">
     <title>Spirit Sync - Spotify Integration for Spirit City: Lofi Sessions</title>
-    <link rel="stylesheet" href="/styles.css?v=20260609-safe-devices3" />
+    <link rel="icon" href="/spirit-sync.svg">
+    <link rel="stylesheet" href="/music.css">
+    <link rel="stylesheet" href="/devices.css">
+    <link rel="stylesheet" href="/logout.css">
+    <script type="module" src="/music.js"></script>
   </head>
-  <body class="ingame">
-    <main class="shell">
-      <section class="player-panel">
-        <div class="identity">
-          <span class="eyebrow">Spirit Sync</span>
-          <h1>Spotify</h1>
-          <p id="connectionStatus">Checking connection...</p>
-        </div>
+  <body>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M7 3h10M8.5 3v6L5 13v2h14v-2l-3.5-4V3M12 15v6"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m4.5 12 5 5 10-10" stroke-width="2.5"/></symbol>
+      <symbol id="i-open" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+      <symbol id="i-album" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/><path d="M6 12a6 6 0 0 1 6-6m6 6a6 6 0 0 1-6 6"/></symbol>
+      <symbol id="i-playlist" viewBox="0 0 24 24"><path d="M3 5h17M3 10h9M3 15h5M17 18V10l4-1"/><ellipse cx="14" cy="18" rx="3" ry="2.5"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+      <symbol id="i-library" viewBox="0 0 24 24"><path d="M4 4v16M9 4v16m5-15 6 14"/></symbol>
+      <symbol id="i-reload" viewBox="0 0 24 24"><path d="M20 4v6h-6M4 20v-6h6m10-4a8.3 8.3 0 0 0-15-3m-1 7a8.3 8.3 0 0 0 15 3"/></symbol>
+      <symbol id="i-devices" viewBox="0 0 24 24"><path d="M10 16H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2M5 20h5"/><rect x="14" y="8" width="8" height="13" rx="1.5"/><path d="M17.5 18h1"/></symbol>
+      <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18.5h2"/></symbol>
+      <symbol id="i-speaker" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2.5"/><circle cx="12" cy="14.5" r="3.5"/><path d="M12 6.5h.01" stroke-width="3"/></symbol>
+      <symbol id="i-tv" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="m7 18-2 3m12-3 2 3"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/></symbol>
+      <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 17V5l12-2v12M9 9l12-2"/><ellipse cx="6" cy="17.5" rx="3" ry="2.5"/><ellipse cx="18" cy="15.5" rx="3" ry="2.5"/></symbol>
+      <symbol id="i-heart" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 21C10 19 1.5 13.5 1.5 8a5.6 5.6 0 0 1 10.5-2.6A5.6 5.6 0 0 1 22.5 8C22.5 13.5 14 19 12 21Z"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4.4q0-2.3 2-1.2l13 7.6q2 1.2 0 2.4L8 20.8q-2 1.1-2-1.2Z"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path stroke-width="4.5" d="M7.5 5.5v13m9-13v13"/></symbol>
+      <symbol id="i-next" viewBox="0 0 24 24"><path stroke-width="3" d="M19 5v14"/><path fill="currentColor" stroke="none" d="M4 5q0-2 2-1l11 7q1.5 1 0 2L6 20q-2 1-2-1Z"/></symbol>
+      <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3 6h1c6 0 9 12 15 12h2m-3-3 3 3-3 3M3 18h1c2 0 4-2 5.5-3.5m5-6C16 7 17 6 19 6h2m-3-3 3 3-3 3"/></symbol>
+      <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m15 2 3 3-3 3M3 12v-3a4 4 0 0 1 4-4h11m-9 17-3-3 3-3m12-4v3a4 4 0 0 1-4 4H6"/></symbol>
+      <symbol id="i-volume" viewBox="0 0 24 24"><path d="M2 9h4l5-5v16l-5-5H2Zm13 0a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></symbol>
+      <symbol id="i-muted" viewBox="0 0 24 24"><path d="M2 9h4l5-5v16l-5-5H2Zm14 0 6 6m0-6-6 6"/></symbol>
+    </svg>
 
-        <div class="now-playing">
-          <img id="albumArt" alt="" />
-          <div>
-            <p id="trackTitle">Nothing playing</p>
-            <p id="trackArtist">Connect Spotify to begin</p>
-          </div>
-        </div>
+    <header class="topbar">
+      <button id="showLibrary" aria-label="Your library" aria-controls="library" title="Your library">
+        <img src="/spirit-sync.svg" width="30" height="30" alt="">
+        <strong>Spirit Sync</strong>
+        <svg class="icon small-screen" aria-hidden="true"><use href="#i-library"/></svg>
+      </button>
+      <form id="searchForm" role="search">
+        <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="search" type="search" aria-label="Search Spotify" placeholder="Search Spotify" maxlength="180" autocomplete="off" spellcheck="false">
+        <button id="clearSearch" class="tool" type="button" aria-label="Clear search" hidden><svg class="icon"><use href="#i-close"/></svg></button>
+      </form>
+      <a id="spotifyAttribution" class="spotify-attribution" aria-label="Open Spotify">
+        <picture>
+          <source media="(max-width: 529px)" srcset="/spotify-icon-white.svg">
+          <img src="/spotify-logo-white.svg" alt="Spotify">
+        </picture>
+      </a>
+      <button id="devicesButton" class="device-button" title="Choose playback device" aria-label="Choose playback device" aria-expanded="false" aria-controls="devicesPanel">
+        <svg class="icon"><use href="#i-devices"/></svg><span class="clip" id="deviceName">Devices</span>
+      </button>
+      <button id="menuButton" class="tool" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="menuPanel"><svg class="icon"><use href="#i-menu"/></svg></button>
+    </header>
 
-        <div class="device-controls">
-          <p class="device-label">Device</p>
-          <div
-            id="deviceOptions"
-            class="device-options"
-            role="group"
-            aria-label="Spotify devices"
-          ></div>
-          <button id="refreshDevicesButton" type="button">Refresh</button>
-        </div>
+    <div class="popover" id="devicesPanel" role="dialog" aria-label="Playback device" hidden>
+      <div class="panel-head">
+        <strong id="deviceHeading" aria-live="polite">Play on</strong>
+        <button id="refreshDevices" class="tool" aria-label="Refresh devices" title="Refresh devices"><svg class="icon"><use href="#i-reload"/></svg></button>
+        <button id="closeDevices" class="tool" aria-label="Close devices" title="Close devices"><svg class="icon"><use href="#i-close"/></svg></button>
+      </div>
+      <div id="deviceOptions"></div>
+      <button type="button" id="openDesktop" title="Open Liked Songs in Spotify Desktop on this PC" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg>
+        <span id="desktopAction">Open Spotify Desktop</span>
+        <svg class="icon" aria-hidden="true"><use href="#i-open"/></svg>
+      </button>
+      <p id="deviceHelp" role="status"></p>
+    </div>
+    <nav class="popover" id="menuPanel" aria-label="Settings" hidden>
+      <a href="/native-export">Manage Music → Custom</a>
+      <a href="/player">Player settings</a>
+      <button id="reload">Refresh library</button>
+      <button id="logOut">Log out of Spotify</button>
+      <div class="release-row">
+        <span id="appVersion" class="clip">Spirit Sync</span>
+        <span aria-hidden="true">·</span>
+        <button id="menuPrivacy" type="button" aria-haspopup="dialog" aria-controls="privacyDialog">Privacy</button>
+        <span aria-hidden="true">·</span>
+        <button id="openReleases" type="button" title="View the latest release on GitHub">Updates<svg class="icon" aria-hidden="true"><use href="#i-open"/></svg></button>
+      </div>
+      <p id="releaseHint" role="status" hidden></p>
+    </nav>
 
-        <div class="controls" aria-label="Playback controls">
-          <button id="previousButton" type="button" title="Previous track">
-            &#9664;&#9664;
-          </button>
-          <button id="playButton" type="button" title="Play">Play</button>
-          <button id="pauseButton" type="button" title="Pause">Pause</button>
-          <button id="nextButton" type="button" title="Next track">
-            &#9654;&#9654;
-          </button>
+    <main class="workspace">
+      <button id="libraryShade" tabindex="-1" aria-label="Hide library"></button>
+      <aside id="library" aria-label="Your library">
+        <div class="library-head" id="libraryHeading">
+          <svg class="icon" aria-hidden="true"><use href="#i-library"/></svg>
+          <h2>Your library</h2>
+          <button id="findPlaylist" title="Find a playlist" aria-label="Find a playlist" class="tool"><svg class="icon"><use href="#i-search"/></svg></button>
+          <button id="refreshLibrary" title="Refresh library" aria-label="Refresh library" class="tool"><svg class="icon"><use href="#i-reload"/></svg></button>
+          <button id="hideLibrary" aria-label="Close library" class="tool small-screen"><svg class="icon"><use href="#i-close"/></svg></button>
         </div>
-
-        <div class="secondary-controls">
-          <label>
-            <input id="shuffleToggle" type="checkbox" />
-            Shuffle
-          </label>
-          <select id="repeatSelect" aria-label="Repeat mode">
-            <option value="off">Repeat off</option>
-            <option value="context">Repeat playlist</option>
-            <option value="track">Repeat track</option>
-          </select>
-          <button id="loginButton" type="button">Log in</button>
-          <button id="logoutButton" type="button">Log out</button>
+        <div class="library-head" id="libraryFilter" hidden>
+          <input id="playlistFilter" type="search" placeholder="Find playlist" aria-label="Filter your playlists" autocomplete="off" spellcheck="false">
+          <button id="clearPlaylistFilter" class="tool" aria-label="Clear playlist filter"><svg class="icon"><use href="#i-close"/></svg></button>
         </div>
+        <div id="collections" class="scroller"></div>
+      </aside>
+      <section id="browser" aria-label="Spotify">
+        <div id="heading"></div>
+        <div class="scroller" id="results" tabindex="0" aria-label="Songs and collections"></div>
       </section>
     </main>
 
-    <script src="/player.js?v=20260609-safe-devices3" type="module"></script>
+    <footer class="now-playing" aria-label="Now playing">
+      <a id="now">
+        <span class="art" id="cover"><svg class="icon"><use href="#i-note"/></svg></span>
+        <div class="caption"><strong id="nowTitle">Spotify</strong><span id="nowArtist">Choose a song</span></div>
+        <svg class="icon open-icon" aria-hidden="true"><use href="#i-open"/></svg>
+      </a>
+      <div class="transport">
+        <button id="shuffle" class="tool" aria-label="Shuffle" title="Shuffle" aria-pressed="false"><svg class="icon"><use href="#i-shuffle"/></svg></button>
+        <button id="previous" class="tool" aria-label="Previous song" title="Previous song"><svg class="icon flip"><use href="#i-next"/></svg></button>
+        <button id="play" class="play" aria-label="Play" title="Play"><svg class="icon"><use href="#i-play"/></svg></button>
+        <button id="next" class="tool" aria-label="Next song" title="Next song"><svg class="icon"><use href="#i-next"/></svg></button>
+        <button id="repeat" class="tool" aria-label="Repeat" title="Repeat" aria-pressed="false"><svg class="icon"><use href="#i-repeat"/></svg></button>
+      </div>
+      <div class="timeline">
+        <time id="elapsed">0:00</time>
+        <input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="Song position" disabled>
+        <time id="duration">0:00</time>
+      </div>
+      <div class="volume">
+        <button id="mute" class="tool" title="Mute" aria-label="Mute"><svg class="icon"><use href="#i-volume"/></svg></button>
+        <input id="volume" type="range" min="0" max="100" value="0" aria-label="Volume">
+        <output id="volumeValue" for="volume">—</output>
+        <button id="volumeAlternative" type="button" hidden>Devices</button>
+      </div>
+    </footer>
+
+    <section class="welcome" id="welcome" aria-labelledby="welcomeTitle" hidden>
+      <img src="/spirit-sync.svg" width="62" height="62" alt="">
+      <h1 id="welcomeTitle">Connect Spotify</h1>
+      <p id="welcomeText">Sign in to play your music inside Spirit City.</p>
+      <form id="clientSetup" aria-label="Spotify app setup" autocomplete="off" novalidate hidden>
+        <div class="setup-step">
+          <div>
+            <button id="openDashboard" type="button">Open Spotify Developer Dashboard<svg class="icon" aria-hidden="true"><use href="#i-open"/></svg></button>
+            <p>Create a Web API app or choose an existing one.</p>
+          </div>
+        </div>
+        <label class="setup-step" for="redirectUri">Add this redirect URI to the app and save.</label>
+        <input id="redirectUri" readonly spellcheck="false">
+        <button id="copyRedirect" type="button" class="filter" aria-label="Copy redirect URI">Copy</button>
+        <label class="setup-step" for="clientId">Paste your app’s public Client ID.</label>
+        <input id="clientId" type="text" required placeholder="Client ID from app settings" spellcheck="false"
+          autocomplete="off" autocapitalize="off" aria-describedby="clientHelp authHint">
+        <p id="clientHelp">Never paste your client secret.</p>
+        <button id="saveClient" type="submit" class="primary">Save and log in to Spotify</button>
+      </form>
+      <button id="connect" class="primary">Log in to Spotify</button>
+      <p id="authHint" role="status" aria-live="polite"></p>
+      <button id="welcomePrivacy" type="button" aria-haspopup="dialog" aria-controls="privacyDialog">Privacy</button>
+    </section>
+    <div id="notice" role="status" aria-live="polite" hidden></div>
+    <dialog id="privacyDialog" aria-labelledby="privacyTitle">
+      <div class="panel-head">
+        <h2 id="privacyTitle">Privacy in Spirit Sync</h2>
+        <button id="closePrivacy" class="tool" type="button" aria-label="Close privacy" title="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <div id="privacyText" class="scroller" role="region" aria-label="Privacy details" tabindex="0" autofocus>
+        <p>Sign in directly with <strong>Spotify</strong> in your browser. Spirit Sync reads your playlists, library, devices and playback status. Spotify receives your searches and commands and handles playback.<span id="privacySdk" hidden> The experimental browser player also requests streaming, email and private profile access.</span></p>
+        <p>Spirit Sync uses no analytics and sends no data to the mod author. The optional <strong>Updates</strong> link opens GitHub.</p>
+        <p>On first use, the installed app encrypts your saved login for your Windows account. Pins, song titles, artwork, settings and diagnostic logs may remain readable in the game folder.</p>
+        <p><strong>Settings → Log out of Spotify</strong> clears the saved login, pins and verified generated files. Review any changed or locked files left behind. Then select <strong>Music → Custom → Refresh Folders</strong>.</p>
+      </div>
+    </dialog>
+    <dialog id="jumpDialog" aria-labelledby="jumpTitle">
+      <form id="jumpForm" novalidate>
+        <label for="songNumber" id="jumpTitle">Go to song</label>
+        <button type="button" class="tool" id="cancelJump" aria-label="Close song finder"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+        <p id="jumpHint" role="status"></p>
+        <input id="songNumber" type="text" inputmode="numeric" enterkeyhint="go" autocomplete="off"
+          maxlength="12" placeholder="Song number" aria-describedby="jumpHint" autofocus>
+        <button type="submit" id="confirmJump" class="primary">Go</button>
+      </form>
+    </dialog>
+    <dialog id="customDialog" aria-label="Manage Music in Custom">
+      <div id="customLoading">
+        <p id="customMessage" role="status">Opening Music → Custom…</p>
+        <button id="closeCustom" type="button" class="filter">Back to player</button>
+      </div>
+      <iframe id="customManager" title="Manage Music in Custom" hidden></iframe>
+    </dialog>
   </body>
 </html>

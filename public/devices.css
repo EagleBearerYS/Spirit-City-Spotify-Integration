@@ -1,0 +1,59 @@
+#devicesPanel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  width: min(332px, calc(100vw - 16px));
+}
+#devicesPanel .panel-head { flex: none; gap: 2px; }
+#deviceHeading { margin-right: auto; }
+#deviceOptions {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#deviceOptions::-webkit-scrollbar { width: 9px; }
+#deviceOptions .device-row {
+  padding: 8px 12px;
+  gap: 12px;
+  min-height: 46px;
+}
+.device-row .icon:first-child { height: 21px; width: 21px; stroke-width: 1.8; }
+.device-text { min-width: 0; flex: 1; }
+.device-text strong { font-weight: 600; }
+#deviceOptions button .device-text small {
+  margin: 1px 0 0;
+  font-size: max(.78rem, 11px);
+}
+#deviceOptions .device-active .device-text small,
+.device-active .icon:first-child { color: var(--mint); }
+#deviceOptions button:disabled[aria-pressed="true"] { opacity: .8; }
+#openDesktop {
+  flex: none;
+  color: var(--mint);
+  background: rgba(147,232,196,.07);
+  margin-top: 4px;
+  min-height: 36px;
+  font-weight: 600;
+}
+#openDesktop .icon:last-child { margin-left: auto; width: 14px; }
+#openDesktop:disabled .icon:last-child { visibility: hidden; }
+#deviceHelp {
+  flex: none;
+  margin: 5px 6px 1px;
+  border-top: 1px solid var(--line);
+  padding: 8px 4px 3px;
+  font-size: max(.8rem, 11px);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#deviceHelp.device-warning { color: #ffd2a1; }
+@media (max-height: 400px) {
+  #deviceOptions .device-row { min-height: 36px; padding: 5px 10px; }
+  #openDesktop { min-height: 30px; padding: 5px 10px; }
+  #devicesPanel .panel-head { padding-bottom: 1px; }
+  #deviceHelp { margin-top: 3px; padding: 5px 3px 2px; }
+}
+@media (max-height: 260px) {
+  #deviceHelp:not(.device-warning) { display: none; }
+  #deviceHelp { max-height: 3.5em; overflow: auto; }
+}

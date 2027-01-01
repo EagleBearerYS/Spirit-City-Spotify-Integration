@@ -4,8 +4,16 @@ bin/
 obj/
 artifacts/
 .env
+spirit-sync.env
+spirit-sync.env.*.tmp
+spirit-sync.log
 .spotify-tokens.json
+.spotify-tokens.json.*.tmp
+.spirit-sync-native-export.json
+.spirit-sync-native-export.json.*.tmp
 .spirit-city-snapshots/
+__pycache__/
+*.pyc
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

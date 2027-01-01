@@ -1,0 +1,130 @@
+body.preferences {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space);
+  background: radial-gradient(ellipse at top, #254441, transparent 85%), #10191c;
+}
+body.preferences.in-player { padding: 0; }
+body.preferences.in-player main { border-radius: 0; border: 0; }
+.preferences main {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: var(--space);
+  border-radius: 16px;
+  width: min(680px, 100%);
+  height: min(100%, 700px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+}
+.preferences header, .modes, .settings, .settings label, .preferences footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.preferences h1 { font-size: 1.25rem; letter-spacing: -.025em; }
+.preferences header .spotify-attribution, #selected { margin-left: auto; }
+.preferences header { min-height: 34px; }
+#loading { margin: auto; text-align: center; }
+#loading button, #loading a { display: inline-flex; margin-top: 10px; }
+#exportForm, #controls, #picker { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+#controls {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  gap: 12px;
+}
+#recommendations {
+  flex: 1;
+  align-content: center;
+  padding: 24px;
+  background: linear-gradient(135deg, #254441, #1d3234 55%, #152326);
+  border-radius: 12px;
+}
+#recommendations h2 { font-size: 1.25rem; margin-bottom: 6px; }
+#recommendations p { color: #cadae1; max-width: 470px; line-height: 1.55; }
+#recommendations #summary { margin-top: 10px; color: var(--mint); font-weight: 600; }
+#picker { gap: 8px; }
+.settings input {
+  background: var(--bg);
+  border: 1px solid #365052;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.settings label { font-size: .9rem; color: var(--muted); }
+#limit { width: 6em; color: var(--primary); }
+#filter { flex: 1; }
+#filter::placeholder { color: var(--muted); }
+#folderHelp { color: var(--muted); padding: 4px; border-radius: 50%; flex-shrink: 0; }
+#folderHelp:hover, #folderHelp[aria-expanded="true"] { color: var(--mint); background: var(--hover); }
+#folderHelp[aria-expanded="true"] .info-mark, #folderHelp[aria-expanded="false"] .close-mark { display: none; }
+#folderGuide {
+  flex: 1;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: .95rem;
+  background: rgba(147,232,196,.08);
+  align-content: center;
+}
+#folderGuide p + p { color: var(--mint); font-weight: 600; margin-top: 7px; }
+#exportOptions { flex: 1; }
+.option {
+  display: flex;
+  align-items: center;
+  padding: 9px 10px;
+  gap: 12px;
+  cursor: pointer;
+  border-radius: 7px;
+}
+.option:hover { background: var(--hover); }
+.option.chosen { background: rgba(147,232,196,.085); color: var(--mint); }
+.option .caption { flex: 1; }
+.subset { color: var(--mint); font-size: .86rem; text-align: right; white-space: pre; flex-shrink: 0; }
+#moreOptions { margin: 8px auto; }
+#fitLimit { color: var(--mint); margin-left: auto; flex-shrink: 0; }
+.option input { width: 17px; height: 17px; margin: 0; accent-color: var(--mint); flex-shrink: 0; }
+.preferences footer { border-top: 1px solid var(--line); padding-top: 12px; justify-content: space-between; }
+#exportStatus { color: var(--muted); font-size: .91rem; max-height: 18vh; overflow: auto; overflow-wrap: anywhere; }
+#exportStatus.error { color: #ffc3ae; }
+#exportStatus.progress {
+  font-variant-numeric: tabular-nums;
+  padding-bottom: 5px;
+  flex: 1;
+  background: linear-gradient(to right, var(--mint) var(--progress), #365052 var(--progress))
+    left bottom / 100% 3px no-repeat;
+}
+#saveExportButton { flex-shrink: 0; }
+#saveExportButton:hover:not(:disabled) { transform: none; }
+#exportStatus { min-width: 0; }
+.preferences header, .preferences footer, .modes, .settings { flex-shrink: 0; }
+.option:focus-within { outline: 2px solid var(--mint); outline-offset: -2px; }
+@media (max-width: 700px), (max-height: 520px) {
+  body.preferences { padding: 0; }
+  .preferences main { border: 0; border-radius: 0; width: 100%; gap: 8px; }
+  .preferences header > img { width: 24px; height: 24px; }
+  .preferences h1 { font-size: 1.12rem; }
+  #controls { gap: 7px; }
+  .settings input { padding: 6px 9px; }
+  .option { padding: 5px 7px; gap: 8px; }
+  #recommendations { padding: 14px; }
+  .preferences footer { padding-top: 8px; }
+  .primary { padding: 8px 12px; }
+}
+@media (max-width: 400px) {
+  .modes, .settings { gap: 5px; }
+  .filter { padding-inline: 7px; }
+  .settings label { gap: 4px; }
+  .preferences header > img { display: none; }
+  .preferences footer { gap: 5px; }
+  .preferences footer .primary { padding-inline: 8px; }
+  #exportStatus { font-size: .84rem; line-height: 1.24; }
+}
+@media (max-height: 300px) {
+  .preferences main { padding-block: 6px; gap: 5px; }
+  #controls, #picker { gap: 4px; }
+  .preferences footer { padding-top: 4px; }
+  #folderGuide { font-size: .87rem; padding: 5px 7px; line-height: 1.25; }
+  #folderGuide p + p { margin-top: 3px; }
+}

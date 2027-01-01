@@ -1,12 +1,20 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Net.Http.Headers;
-using System.Text.Json;
 using System.Runtime.InteropServices;
 using System.Text;
 
 var mode = args.FirstOrDefault() ?? "scan";
-var processName = GetArg(args, "--process") ?? "SpiritCity-Win64-Shipping";
+if (mode is "protect-sign-in" or "open-sign-in")
+{
+    Environment.ExitCode = WindowsSignIn.Run(mode == "protect-sign-in");
+    return;
+}
+if (mode is "sync-library" or "clear-library")
+{
+    Environment.ExitCode = await LibraryBuilder.RunAsync(clear: mode == "clear-library");
+    return;
+}
+const string processName = "SpiritCity-Win64-Shipping";
 var quiet = args.Any(arg => arg.Equals("--quiet", StringComparison.OrdinalIgnoreCase));
 var replacementUrl = GetArg(args, "--url") ?? "http://127.0.0.1:8012/spirit-sync";
 var bridgeBaseUrl = (GetArg(args, "--bridge-url") ?? "http://127.0.0.1:8012").TrimEnd('/');
@@ -30,14 +38,46 @@ var nativeSpotifyPauseEnabled = !args.Any(arg =>
 var nativeTrackSkipEnabled = !args.Any(arg =>
     arg.Equals("--no-native-track-skip", StringComparison.OrdinalIgnoreCase)
 );
-var process = Process.GetProcessesByName(processName).FirstOrDefault()
-    ?? throw new InvalidOperationException($"Process not found: {processName}");
+using var process = GetArg(args, "--pid") is string gameId
+    ? Process.GetProcessById(int.Parse(gameId))
+    : Process.GetProcessesByName(processName).FirstOrDefault()
+        ?? throw new InvalidOperationException($"Process not found: {processName}");
+if (!process.ProcessName.Equals(processName, StringComparison.OrdinalIgnoreCase))
+    throw new InvalidOperationException("Spirit Sync only attaches to the Spirit City game.");
+
+if (mode.Equals("watch", StringComparison.OrdinalIgnoreCase))
+{
+    if (!Uri.TryCreate(bridgeBaseUrl, UriKind.Absolute, out var bridge) ||
+        bridge.Scheme != "http" || bridge.Host != "127.0.0.1")
+        throw new ArgumentException("Use a loopback Spirit Sync bridge.");
+
+    var interval = int.TryParse(GetArg(args, "--interval-ms"), out var milliseconds)
+        ? Math.Clamp(milliseconds, 500, 60000) : 1500;
+    var duration = NativeSession.WatchDuration(GetArg(args, "--duration-sec"),
+        GetArg(args, "--pid") != null && args.Contains("--until-game-exit"));
+    var gameLog = GetArg(args, "--game-log") ?? Path.Combine(
+        Path.GetDirectoryName(musicSavePath)!, "..", "Logs", "SpiritCity.log");
+    using var session = new CancellationTokenSource(duration);
+    process.EnableRaisingEvents = true;
+    process.Exited += (_, _) => session.Cancel();
+    if (process.HasExited) return;
+
+    var music = new NativeSession(process, musicSavePath, customMusicSavePath, gameLog,
+        spotifyProxyFolder, bridge, nativeSpotifyPauseEnabled, nativeTrackSkipEnabled, quiet);
+    var menu = args.Contains("--no-menu-patch") ? Task.CompletedTask :
+        Task.Run(() => WatchMenuAsync(process, replacementUrl, interval, quiet, session.Token));
+    try { await music.RunAsync(session.Token); }
+    catch (OperationCanceledException) when (session.IsCancellationRequested) { }
+    finally
+    {
+        session.Cancel();
+        await Task.WhenAny(menu, Task.Delay(500));
+    }
+    return;
+}
 
 var access = ProcessAccess.QueryInformation | ProcessAccess.VirtualMemoryRead;
-if (
-    mode.Equals("patch", StringComparison.OrdinalIgnoreCase)
-    || mode.Equals("watch", StringComparison.OrdinalIgnoreCase)
-)
+if (mode.Equals("patch", StringComparison.OrdinalIgnoreCase))
 {
     access |= ProcessAccess.VirtualMemoryWrite | ProcessAccess.VirtualMemoryOperation;
 }
@@ -47,6 +87,11 @@ if (handle.IsInvalid)
 {
     throw new Win32Exception(Marshal.GetLastWin32Error());
 }
+
+// The game's main-module (SpiritCity-Win64-Shipping.exe) base. This is the "EXE+" base for pointer
+// paths; it must be the SAME module every launch (ASLR shifts it but the module identity is stable),
+// so the lowest-loaded-module heuristic is NOT good enough — use the actual main module.
+var gameModuleBase = GetGameModuleBase(process, handle);
 
 if (mode.Equals("scan", StringComparison.OrdinalIgnoreCase))
 {
@@ -60,66 +105,6 @@ if (mode.Equals("scan", StringComparison.OrdinalIgnoreCase))
 else if (mode.Equals("patch", StringComparison.OrdinalIgnoreCase))
 {
     Console.WriteLine($"applied={PatchSpiritSync(handle, quiet, replacementUrl)}");
-}
-else if (mode.Equals("watch", StringComparison.OrdinalIgnoreCase))
-{
-    var interval = int.TryParse(GetArg(args, "--interval-ms") ?? "", out var parsedInterval)
-        ? parsedInterval
-        : 1500;
-    var duration = int.TryParse(GetArg(args, "--duration-sec") ?? "", out var parsedDuration)
-        ? parsedDuration
-        : 120;
-    // All save-driven Spotify control must stop the moment the game is gone. The launcher kills
-    // this patcher on a clean game exit, but if the launcher itself is force-killed (e.g. Steam's
-    // Stop button) the patcher would otherwise keep reading the last-written save and command the
-    // user's Spotify for the full duration. Each controller checks this and self-stops.
-    Func<bool> isGameAlive = () =>
-    {
-        try
-        {
-            return !process.HasExited;
-        }
-        catch
-        {
-            return false;
-        }
-    };
-
-    var spotifyProxyDetector = new SpotifyProxyDetector(customMusicSavePath, spotifyProxyFolder);
-    using var spotifyProxyController = spotifyProxyDetector.IsEnabled
-        ? new SpotifyProxyController(musicSavePath, bridgeBaseUrl, spotifyProxyDetector, isGameAlive, quiet)
-        : null;
-    spotifyProxyController?.Start(TimeSpan.FromMilliseconds(500));
-
-    using var nativeTrackController =
-        spotifyProxyDetector.IsEnabled && nativeTrackSkipEnabled && spotifyProxyFolder is not null
-            ? new NativeTrackController(
-                process.Id,
-                musicSavePath,
-                bridgeBaseUrl,
-                spotifyProxyDetector,
-                spotifyProxyFolder,
-                isGameAlive,
-                quiet
-            )
-            : null;
-    if (nativeTrackController?.IsUsable == true)
-    {
-        nativeTrackController.Start(TimeSpan.FromMilliseconds(600));
-    }
-
-    var total = WatchSpiritSync(
-        handle,
-        TimeSpan.FromMilliseconds(interval),
-        TimeSpan.FromSeconds(duration),
-        quiet,
-        replacementUrl,
-        isGameAlive,
-        nativeSpotifyPauseEnabled
-            ? new NativeMusicMonitor(musicSavePath, bridgeBaseUrl, spotifyProxyDetector, isGameAlive, quiet)
-            : null
-    );
-    Console.WriteLine($"totalApplied={total}");
 }
 else if (mode.Equals("dump", StringComparison.OrdinalIgnoreCase))
 {
@@ -146,6 +131,53 @@ else if (mode.Equals("trackscan", StringComparison.OrdinalIgnoreCase))
     var proxy = GetArg(args, "--spotify-proxy-folder")
         ?? throw new ArgumentException("trackscan requires --spotify-proxy-folder=<path>");
     TrackScan(handle, proxy);
+}
+else if (mode.Equals("cursig", StringComparison.OrdinalIgnoreCase))
+{
+    CurrentTrackSignature(handle);
+}
+else if (mode.Equals("verifypaths", StringComparison.OrdinalIgnoreCase))
+{
+    var file = args
+        .Skip(1)
+        .FirstOrDefault(arg => !arg.StartsWith("--", StringComparison.Ordinal))
+        ?? throw new ArgumentException("Usage: verifypaths <pathsFile>");
+    VerifyPaths(handle, file, gameModuleBase);
+}
+else if (mode.Equals("findcur", StringComparison.OrdinalIgnoreCase))
+{
+    var title = args
+        .Skip(1)
+        .FirstOrDefault(arg => !arg.StartsWith("--", StringComparison.Ordinal))
+        ?? throw new ArgumentException("Usage: findcur <current-title>");
+    FindCurrentTitleField(handle, title);
+}
+else if (mode.Equals("ptrscan", StringComparison.OrdinalIgnoreCase))
+{
+    var pos = args
+        .Skip(1)
+        .Where(arg => !arg.StartsWith("--", StringComparison.Ordinal))
+        .ToArray();
+    if (pos.Length == 0)
+    {
+        throw new ArgumentException("Usage: ptrscan <hex-target> [maxDepth=7] [maxOffsetHex=0x600]");
+    }
+
+    var target = ParseAddress(pos[0]);
+    var maxDepth = pos.Length > 1 && int.TryParse(pos[1], out var depth) ? depth : 7;
+    var maxOffset = pos.Length > 2 ? ParseAddress(pos[2]) : 0x600;
+    PointerScan(handle, target, maxDepth, maxOffset, gameModuleBase);
+}
+else if (mode.Equals("findptr", StringComparison.OrdinalIgnoreCase))
+{
+    var positional = args
+        .Skip(1)
+        .Where(arg => !arg.StartsWith("--", StringComparison.Ordinal))
+        .ToArray();
+    var addressText = positional.FirstOrDefault()
+        ?? throw new ArgumentException("Usage: findptr <hex-address> [maxOffsetHex]");
+    var maxOffset = positional.Length > 1 ? ParseAddress(positional[1]) : 0;
+    FindPointers(handle, ParseAddress(addressText), maxOffset);
 }
 else
 {
@@ -187,49 +219,34 @@ static void Scan(SafeProcessHandle handle, string[] terms)
     }
 }
 
-static int WatchSpiritSync(
-    SafeProcessHandle handle,
-    TimeSpan interval,
-    TimeSpan duration,
-    bool quiet,
-    string replacementUrl,
-    Func<bool> isGameAlive,
-    NativeMusicMonitor? nativeMusicMonitor
-)
+// External is optional. Stop scanning as soon as the tile's URL and label are in place.
+// The native session works independently even when Windows denies write access.
+static async Task WatchMenuAsync(Process process, string url, int interval, bool quiet, CancellationToken token)
 {
-    var total = 0;
-    var deadline = DateTimeOffset.UtcNow + duration;
-
-    nativeMusicMonitor?.Start(TimeSpan.FromMilliseconds(500));
     try
     {
-        while (DateTimeOffset.UtcNow < deadline && isGameAlive())
+        using var handle = OpenProcess(ProcessAccess.QueryInformation | ProcessAccess.VirtualMemoryRead
+            | ProcessAccess.VirtualMemoryWrite | ProcessAccess.VirtualMemoryOperation, false, process.Id);
+        if (handle.IsInvalid) return;
+        var found = 0;
+        await Task.Delay(3500, token);
+        for (var attempt = 0; !token.IsCancellationRequested && !process.HasExited; attempt++)
         {
-            var applied = PatchSpiritSync(handle, quiet, replacementUrl);
-            total += applied;
-
-            if (!quiet && applied > 0)
+            found |= PatchSpiritSync(handle, quiet, url, token, watch: true);
+            if (found == 3)
             {
-                Console.WriteLine($"watchPatched={applied}");
+                Console.WriteLine("menuReady=true");
+                return;
             }
-
-            Thread.Sleep(interval);
-        }
-
-        if (!quiet && !isGameAlive())
-        {
-            Console.WriteLine("Spirit City exited; stopping Spirit Sync runtime patcher.");
+            await Task.Delay(attempt < 4 ? interval : 60000, token);
         }
     }
-    finally
-    {
-        nativeMusicMonitor?.Stop();
-    }
-
-    return total;
+    catch (OperationCanceledException) { }
+    catch (Exception error) { Console.Error.WriteLine($"External menu unavailable. {error.Message}"); }
 }
 
-static int PatchSpiritSync(SafeProcessHandle handle, bool quiet, string replacementUrl)
+static int PatchSpiritSync(SafeProcessHandle handle, bool quiet, string replacementUrl,
+    CancellationToken token = default, bool watch = false)
 {
     var replacements = new[]
     {
@@ -261,19 +278,24 @@ static int PatchSpiritSync(SafeProcessHandle handle, bool quiet, string replacem
 
     var applied = 0;
 
+    var found = 0;
+    var buffer = new byte[16 * 1024 * 1024];
     foreach (var region in EnumerateWritableRegions(handle))
     {
-        if (region.RegionSize > 128 * 1024 * 1024)
+        token.ThrowIfCancellationRequested();
+        if (region.Type != MemoryType.Private || region.RegionSize > buffer.Length)
         {
             continue;
         }
 
-        var buffer = new byte[(int)region.RegionSize];
-        if (!Native.ReadProcessMemory(handle, region.BaseAddress, buffer, buffer.Length, out var bytesRead) || bytesRead == 0)
+        if (!Native.ReadProcessMemory(handle, region.BaseAddress, buffer, (int)region.RegionSize, out var bytesRead) || bytesRead == 0)
         {
             continue;
         }
 
+        var memory = buffer.AsSpan(0, bytesRead);
+        if (memory.IndexOf("Peaceful"u8) < 0 && memory.IndexOf("P\0e\0a\0c\0e\0f\0u\0l\0"u8) < 0
+            && memory.IndexOf("cYPJaHT5f3E"u8) < 0 && memory.IndexOf("c\0Y\0P\0J\0a\0H\0T\05\0f\03\0E\0"u8) < 0) continue;
         foreach (var replacement in replacements)
         {
             foreach (var index in FindAll(buffer, bytesRead, replacement.From))
@@ -285,6 +307,8 @@ static int PatchSpiritSync(SafeProcessHandle handle, bool quiet, string replacem
                     continue;
                 }
 
+                bytes.CopyTo(buffer, index);
+                found |= replacement.Label.StartsWith("Peaceful", StringComparison.Ordinal) ? 1 : 2;
                 applied += 1;
                 if (!quiet)
                 {
@@ -296,7 +320,7 @@ static int PatchSpiritSync(SafeProcessHandle handle, bool quiet, string replacem
         }
     }
 
-    return applied;
+    return watch ? found : applied;
 }
 
 static void Dump(SafeProcessHandle handle, long address, int length)
@@ -364,6 +388,442 @@ static void FindReferences(SafeProcessHandle handle, string[] terms)
             }
         }
     }
+}
+
+// Finds the current-track FString Data field cheaply (one track playing): a slot P where the 8 bytes
+// at P-8 are a self-pointer (== P-8) and the 8 bytes at P point to a buffer starting with `title`.
+// That is the game's now-playing holder; its address is the ptrscan target (re-found each launch).
+static void FindCurrentTitleField(SafeProcessHandle handle, string title)
+{
+    var titleBytes = Encoding.Unicode.GetBytes(title);
+    var probe = new byte[titleBytes.Length + 8];
+    var found = 0;
+    foreach (var region in EnumerateReadableRegions(handle))
+    {
+        if (region.Type != MemoryType.Private || region.RegionSize > 64L * 1024 * 1024)
+        {
+            continue;
+        }
+
+        var buffer = new byte[(int)region.RegionSize];
+        if (!Native.ReadProcessMemory(handle, region.BaseAddress, buffer, buffer.Length, out var read) || read == 0)
+        {
+            continue;
+        }
+
+        var bbase = region.BaseAddress.ToInt64();
+        for (var i = 8; i + 8 <= read; i += 8)
+        {
+            if (BitConverter.ToInt64(buffer, i - 8) != bbase + (i - 8))
+            {
+                continue; // no self-pointer 8 bytes before
+            }
+
+            var dataPtr = BitConverter.ToInt64(buffer, i);
+            if (dataPtr < 0x10000)
+            {
+                continue;
+            }
+
+            if (!Native.ReadProcessMemory(handle, new IntPtr(dataPtr), probe, probe.Length, out var pr) || pr < titleBytes.Length)
+            {
+                continue;
+            }
+
+            var matches = true;
+            for (var b = 0; b < titleBytes.Length; b += 1)
+            {
+                if (probe[b] != titleBytes[b])
+                {
+                    matches = false;
+                    break;
+                }
+            }
+
+            if (!matches)
+            {
+                continue;
+            }
+
+            Console.WriteLine($"findcur\t0x{bbase + i:X}\tdata=0x{dataPtr:X}\tstructBase=0x{bbase + i - 8:X}");
+            found += 1;
+        }
+    }
+
+    Console.WriteLine($"findcur: {found} match(es) for \"{title}\"");
+}
+
+// Automated reverse pointer scan: finds chains  (module + baseOffset) -> +o0 -> +o1 -> ... -> target
+// where each "-> +oN" means "dereference, add offset". Resolution:
+//   addr = readPtr(moduleBase + baseOffset); for o in offs[..^1]: addr = readPtr(addr + o); final = addr + offs[^1]
+// Output paths are module-relative so they're comparable across launches — run this on two separate
+// launches (re-finding the target each time) and keep the paths printed in BOTH; those survive ASLR.
+// A 16 MB per-region cap keeps the pointer map small (game state lives in small heap pools).
+static void PointerScan(SafeProcessHandle handle, long target, int maxDepth, long maxOffset, long moduleBase)
+{
+    const long RegionCap = 16L * 1024 * 1024;
+
+    // Committed readable regions, sorted by base, for "does this value point into memory + what type".
+    var regions = EnumerateReadableRegions(handle)
+        .Select(r => (Base: r.BaseAddress.ToInt64(), End: r.BaseAddress.ToInt64() + (long)r.RegionSize, r.Type))
+        .OrderBy(r => r.Base)
+        .ToArray();
+    if (regions.Length == 0)
+    {
+        Console.WriteLine("ptrscan: no readable regions");
+        return;
+    }
+
+    var regBase = regions.Select(r => r.Base).ToArray();
+    var minBase = regions[0].Base;
+    var maxEnd = regions.Max(r => r.End);
+    MemoryType? TypeOf(long addr)
+    {
+        var lo = 0;
+        var hi = regions.Length - 1;
+        while (lo <= hi)
+        {
+            var mid = (lo + hi) / 2;
+            if (addr < regions[mid].Base) hi = mid - 1;
+            else if (addr >= regions[mid].End) lo = mid + 1;
+            else return regions[mid].Type;
+        }
+        return null;
+    }
+
+    // Build the pointer map: (location P -> value V) for every aligned slot whose value points into a
+    // committed region. Skip file-backed (Mapped) and oversized regions.
+    var ps = new List<long>(1 << 22);
+    var vs = new List<long>(1 << 22);
+    foreach (var region in EnumerateReadableRegions(handle))
+    {
+        if (region.Type == MemoryType.Mapped || region.RegionSize > RegionCap)
+        {
+            continue;
+        }
+
+        var buffer = new byte[(int)region.RegionSize];
+        if (!Native.ReadProcessMemory(handle, region.BaseAddress, buffer, buffer.Length, out var read) || read == 0)
+        {
+            continue;
+        }
+
+        var bbase = region.BaseAddress.ToInt64();
+        for (var i = 0; i + 8 <= read; i += 8)
+        {
+            var v = BitConverter.ToInt64(buffer, i);
+            if (v < minBase || v >= maxEnd || TypeOf(v) is null)
+            {
+                continue;
+            }
+
+            ps.Add(bbase + i);
+            vs.Add(v);
+        }
+    }
+
+    // Sort entries by value V so we can range-query "pointers whose value is in [A-maxOffset, A]".
+    var order = Enumerable.Range(0, vs.Count).ToArray();
+    Array.Sort(order, (a, b) => vs[a].CompareTo(vs[b]));
+    var sv = order.Select(i => vs[i]).ToArray();
+    var sp = order.Select(i => ps[i]).ToArray();
+    Console.WriteLine($"ptrscan: {sv.Length} pointers mapped; moduleBase=0x{moduleBase:X}");
+
+    var paths = new List<string>();
+    var frontier = new List<(long A, int[] Offs)> { (target, Array.Empty<int>()) };
+    var visited = new HashSet<long> { target };
+
+    for (var depth = 1; depth <= maxDepth && paths.Count < 128 && frontier.Count > 0; depth += 1)
+    {
+        var next = new List<(long, int[])>();
+        foreach (var (a, offs) in frontier)
+        {
+            // sv entries with value in [a - maxOffset, a]
+            var k = LowerBound(sv, a - maxOffset);
+            for (; k < sv.Length && sv[k] <= a; k += 1)
+            {
+                var off = (int)(a - sv[k]);
+                var p = sp[k];
+                var chain = new int[offs.Length + 1];
+                chain[0] = off;
+                Array.Copy(offs, 0, chain, 1, offs.Length);
+
+                if (TypeOf(p) == MemoryType.Image)
+                {
+                    paths.Add($"EXE+0x{p - moduleBase:X} -> " + string.Join(" -> ", chain.Select(o => $"+0x{o:X}")));
+                    if (paths.Count >= 128) break;
+                }
+                else if (visited.Add(p))
+                {
+                    next.Add((p, chain));
+                }
+            }
+
+            if (paths.Count >= 128) break;
+        }
+
+        if (next.Count > 30000)
+        {
+            next = next.Take(30000).ToList(); // cap breadth to stay tractable
+        }
+
+        frontier = next;
+        Console.WriteLine($"ptrscan depth {depth}: frontier={frontier.Count} staticPaths={paths.Count}");
+    }
+
+    foreach (var path in paths)
+    {
+        Console.WriteLine($"path\t{path}");
+    }
+
+    Console.WriteLine($"ptrscan done: {paths.Count} static path(s) to 0x{target:X}");
+}
+
+// Resolves each "EXE+base -> +o0 -> ... -> +oN" path from a file against the live process and prints
+// the string its final FString resolves to. Paths derived on a PRIOR launch that still resolve to the
+// current track here are the stable, ASLR-proof ones (this sidesteps set-intersection, which the
+// game's constantly-shifting memory defeats).
+static void VerifyPaths(SafeProcessHandle handle, string file, long moduleBase)
+{
+    var hits = 0;
+    foreach (var raw in File.ReadAllLines(file))
+    {
+        var line = raw.Trim();
+        if (!line.StartsWith("EXE+", StringComparison.Ordinal))
+        {
+            continue;
+        }
+
+        try
+        {
+            var parts = line.Split("->", StringSplitOptions.TrimEntries);
+            var baseOff = ParseAddress(parts[0][4..].Trim());
+            var offs = parts.Skip(1).Select(p => ParseAddress(p.TrimStart('+', ' '))).ToArray();
+            if (offs.Length == 0 || !TryRead8(handle, moduleBase + baseOff, out var addr))
+            {
+                continue;
+            }
+
+            var ok = true;
+            for (var i = 0; i < offs.Length - 1; i += 1)
+            {
+                if (!TryRead8(handle, addr + offs[i], out addr))
+                {
+                    ok = false;
+                    break;
+                }
+            }
+
+            if (!ok || !TryRead8(handle, addr + offs[^1], out var dataPtr) || dataPtr < 0x10000)
+            {
+                continue;
+            }
+
+            var title = ReadUtf16(handle, dataPtr, 90);
+            if (title.Length >= 3 && title.Take(3).All(c => c >= ' '))
+            {
+                Console.WriteLine($"OK\t\"{title}\"\t{line}");
+                hits += 1;
+            }
+        }
+        catch
+        {
+            // skip malformed/invalid path
+        }
+    }
+
+    Console.WriteLine($"verifypaths: {hits} path(s) resolved to a string");
+}
+
+static bool TryRead8(SafeProcessHandle handle, long addr, out long value)
+{
+    value = 0;
+    if (addr <= 0)
+    {
+        return false;
+    }
+
+    var buf = new byte[8];
+    if (!Native.ReadProcessMemory(handle, new IntPtr(addr), buf, 8, out var read) || read < 8)
+    {
+        return false;
+    }
+
+    value = BitConverter.ToInt64(buf, 0);
+    return true;
+}
+
+static string ReadUtf16(SafeProcessHandle handle, long addr, int maxBytes)
+{
+    var buf = new byte[maxBytes];
+    if (!Native.ReadProcessMemory(handle, new IntPtr(addr), buf, buf.Length, out var read) || read < 2)
+    {
+        return string.Empty;
+    }
+
+    var s = Encoding.Unicode.GetString(buf, 0, read);
+    var nul = s.IndexOf('\0');
+    return nul >= 0 ? s[..nul] : s;
+}
+
+// Resolves the game's main-module (the .exe) base address — the stable "EXE+" base for pointer paths,
+// identified by module identity (consistent across launches) rather than by load order.
+static long GetGameModuleBase(Process process, SafeProcessHandle handle)
+{
+    try
+    {
+        var mainBase = process.MainModule?.BaseAddress.ToInt64() ?? 0;
+        if (mainBase != 0)
+        {
+            return mainBase;
+        }
+    }
+    catch
+    {
+        // MainModule can throw (access/bitness); fall back below.
+    }
+
+    return EnumerateReadableRegions(handle)
+        .Where(r => r.Type == MemoryType.Image)
+        .Select(r => r.BaseAddress.ToInt64())
+        .DefaultIfEmpty(0)
+        .Min();
+}
+
+static int LowerBound(long[] sorted, long value)
+{
+    var lo = 0;
+    var hi = sorted.Length;
+    while (lo < hi)
+    {
+        var mid = (lo + hi) / 2;
+        if (sorted[mid] < value) lo = mid + 1;
+        else hi = mid;
+    }
+
+    return lo;
+}
+
+// Scans for 8-byte values equal to a target address (i.e. pointers TO that address), reporting each
+// pointer's location and region type. A hit in an Image region is a static (module-relative) pointer
+// — the goal of a pointer-path walk. Used to reverse-engineer a stable path to the current-track
+// title buffer.
+// Scans for the current-track struct's content signature: a self-pointer ([X]==X) immediately
+// followed (at +8) by a pointer to a UTF-16 string. The game's now-playing holder has this exact
+// shape with its FString data = the current title. Reports every match + the string, so we can see
+// whether the signature uniquely identifies the playing track (path-free, ASLR- and update-resilient).
+static void CurrentTrackSignature(SafeProcessHandle handle)
+{
+    var found = 0;
+    var probe = new byte[160];
+    foreach (var region in EnumerateReadableRegions(handle))
+    {
+        if (region.Type != MemoryType.Private || region.RegionSize > 64L * 1024 * 1024)
+        {
+            continue;
+        }
+
+        var buffer = new byte[(int)region.RegionSize];
+        if (!Native.ReadProcessMemory(handle, region.BaseAddress, buffer, buffer.Length, out var read) || read == 0)
+        {
+            continue;
+        }
+
+        var baseAddr = region.BaseAddress.ToInt64();
+        for (var i = 0; i + 16 <= read; i += 8)
+        {
+            if (BitConverter.ToInt64(buffer, i) != baseAddr + i)
+            {
+                continue; // not a self-pointer
+            }
+
+            var dataPtr = BitConverter.ToInt64(buffer, i + 8);
+            if (dataPtr < 0x10000)
+            {
+                continue;
+            }
+
+            if (!Native.ReadProcessMemory(handle, new IntPtr(dataPtr), probe, probe.Length, out var pr) || pr < 8)
+            {
+                continue;
+            }
+
+            var text = Encoding.Unicode.GetString(probe, 0, pr);
+            var nul = text.IndexOf('\0');
+            if (nul >= 0)
+            {
+                text = text[..nul];
+            }
+
+            if (text.Length < 3 || !text.Take(3).All(c => c >= ' '))
+            {
+                continue;
+            }
+
+            Console.WriteLine($"sig\t0x{baseAddr + i:X}\tdata=0x{dataPtr:X}\t\"{(text.Length > 70 ? text[..70] : text)}\"");
+            found += 1;
+            if (found >= 400)
+            {
+                Console.WriteLine("(truncated at 400)");
+                return;
+            }
+        }
+    }
+
+    Console.WriteLine($"cursig: {found} self-pointer+string match(es)");
+}
+
+static void FindPointers(SafeProcessHandle handle, long target, long maxOffset = 0)
+{
+    // maxOffset == 0: exact pointers to target. maxOffset > 0: pointers whose value lands in
+    // [target-maxOffset, target] — i.e. pointers into the object that contains `target` as an inline
+    // member; the reported offset is the member's offset within that object.
+    var hits = 0;
+    var lower = target - (maxOffset > 0 ? maxOffset : 0);
+    foreach (var region in EnumerateReadableRegions(handle))
+    {
+        if (region.RegionSize > 256L * 1024 * 1024)
+        {
+            continue;
+        }
+
+        var buffer = new byte[(int)region.RegionSize];
+        if (!Native.ReadProcessMemory(handle, region.BaseAddress, buffer, buffer.Length, out var bytesRead) || bytesRead == 0)
+        {
+            continue;
+        }
+
+        var limit = bytesRead - 8;
+        for (var i = 0; i <= limit; i += 8) // x64 pointers are 8-byte aligned
+        {
+            var value = BitConverter.ToInt64(buffer, i);
+            if (maxOffset <= 0)
+            {
+                if (value != target)
+                {
+                    continue;
+                }
+            }
+            else if (value > target || value < lower)
+            {
+                continue;
+            }
+
+            var address = region.BaseAddress.ToInt64() + i;
+            var isStatic = region.Type == MemoryType.Image;
+            Console.WriteLine(
+                $"ptr\t0x{address:X}\tval=0x{value:X}\toff=0x{target - value:X}\t{region.Type}\t{(isStatic ? "STATIC" : "heap")}"
+            );
+            hits += 1;
+            if (hits >= 512)
+            {
+                Console.WriteLine("(truncated at 512 hits)");
+                return;
+            }
+        }
+    }
+
+    Console.WriteLine($"findptr 0x{target:X} maxOff=0x{maxOffset:X}: {hits} hit(s)");
 }
 
 static IEnumerable<PatternHit> FindPatternHits(SafeProcessHandle handle, byte[] pattern)
@@ -560,9 +1020,13 @@ static void TrackScan(SafeProcessHandle handle, string proxyFolder)
     var displayNeedles = fileNames.Select(n => Encoding.Unicode.GetBytes(Path.GetFileNameWithoutExtension(n) + "\0")).ToArray();
     var fileNeedles = fileNames.Select(n => Encoding.Unicode.GetBytes(n + "\0")).ToArray();
     var pathNeedles = fileNames.Select(n => Encoding.Unicode.GetBytes(Path.Combine(proxyFolder, n))).ToArray();
+    var manifestMode = File.Exists(Path.Combine(proxyFolder, "manifest.json"));
     var names = fileNames.Select(n => Path.GetFileNameWithoutExtension(n)).ToArray();
     var lcp = names.Aggregate((a, b) => { var k = 0; var lim = Math.Min(a.Length, b.Length); while (k < lim && a[k] == b[k]) { k++; } return a[..k]; });
-    var prefixNeedle = lcp.Length >= 3 ? Encoding.Unicode.GetBytes(lcp) : null;
+    var prefix = manifestMode
+        ? Path.GetFileName(proxyFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+        : lcp;
+    var prefixNeedle = prefix.Length >= 3 ? Encoding.Unicode.GetBytes(prefix) : null;
 
     var n = fileNames.Length;
     var display = new long[n];
@@ -643,1132 +1107,6 @@ static long CountNeedle(byte[] buffer, int length, byte[] needle)
         offset += index + needle.Length;
     }
     return count;
-}
-
-sealed class NativeMusicMonitor
-{
-    private static readonly TimeSpan SpotifyPauseEnforcementInterval = TimeSpan.FromSeconds(4);
-    private readonly string musicSavePath;
-    private readonly string bridgeBaseUrl;
-    private readonly SpotifyProxyDetector spotifyProxyDetector;
-    private readonly bool quiet;
-    private readonly HttpClient http = new();
-    private Thread? thread;
-    private volatile bool stopping;
-    private bool wasPlaying;
-    private DateTimeOffset nextSpotifyPauseEnforcement = DateTimeOffset.MinValue;
-    private SaveSnapshot? lastSaveSnapshot;
-    private readonly Func<bool> isGameAlive;
-
-    public NativeMusicMonitor(
-        string musicSavePath,
-        string bridgeBaseUrl,
-        SpotifyProxyDetector spotifyProxyDetector,
-        Func<bool> isGameAlive,
-        bool quiet
-    )
-    {
-        this.musicSavePath = musicSavePath;
-        this.bridgeBaseUrl = bridgeBaseUrl;
-        this.spotifyProxyDetector = spotifyProxyDetector;
-        this.isGameAlive = isGameAlive;
-        this.quiet = quiet;
-        http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-    }
-
-    public void Start(TimeSpan pollInterval)
-    {
-        thread = new Thread(() =>
-        {
-            while (!stopping)
-            {
-                Poll();
-                Thread.Sleep(pollInterval);
-            }
-        })
-        {
-            IsBackground = true,
-            Name = "Spirit Sync native music monitor",
-        };
-        thread.Start();
-    }
-
-    public void Stop()
-    {
-        stopping = true;
-        thread?.Join(TimeSpan.FromSeconds(1));
-    }
-
-    public void Poll()
-    {
-        if (!isGameAlive())
-        {
-            stopping = true;
-            return;
-        }
-
-        var snapshot = NativeMusicSave.Read(musicSavePath);
-        var isPlaying = snapshot.IsPlaying;
-        if (isPlaying && spotifyProxyDetector.IsProxy(snapshot))
-        {
-            wasPlaying = isPlaying;
-            lastSaveSnapshot = snapshot;
-            return;
-        }
-
-        var startedPlaying = isPlaying && !wasPlaying;
-        var changedWhilePlaying = isPlaying
-            && lastSaveSnapshot is not null
-            && (
-                snapshot.Length != lastSaveSnapshot.Length
-                || snapshot.LastWriteTimeUtc != lastSaveSnapshot.LastWriteTimeUtc
-            );
-        var enforcementDue = isPlaying
-            && DateTimeOffset.UtcNow >= nextSpotifyPauseEnforcement;
-
-        if (startedPlaying || changedWhilePlaying || enforcementDue)
-        {
-            PauseSpotifyIfPlaying(
-                startedPlaying
-                    ? "native-started"
-                    : changedWhilePlaying
-                        ? "native-save-changed"
-                        : "native-still-playing"
-            );
-            nextSpotifyPauseEnforcement = DateTimeOffset.UtcNow + SpotifyPauseEnforcementInterval;
-        }
-
-        wasPlaying = isPlaying;
-        lastSaveSnapshot = snapshot;
-    }
-
-    private void PauseSpotifyIfPlaying(string reason)
-    {
-        try
-        {
-            if (!IsSpotifyPlaying())
-            {
-                return;
-            }
-
-            using var content = new StringContent("{}", Encoding.UTF8, "application/json");
-            using var response = http.PostAsync($"{bridgeBaseUrl}/api/player/pause", content)
-                .GetAwaiter()
-                .GetResult();
-
-            if (!quiet)
-            {
-                Console.WriteLine(
-                    response.IsSuccessStatusCode
-                        ? $"nativeMusicPausedSpotify=true reason={reason}"
-                        : $"nativeMusicPausedSpotify=false reason={reason} status={(int)response.StatusCode}"
-                );
-            }
-        }
-        catch (Exception error)
-        {
-            if (!quiet)
-            {
-                Console.WriteLine($"nativeMusicPausedSpotify=false reason={reason} error={error.Message}");
-            }
-        }
-    }
-
-    private bool IsSpotifyPlaying()
-    {
-        using var response = http.GetAsync($"{bridgeBaseUrl}/api/status")
-            .GetAwaiter()
-            .GetResult();
-        if (!response.IsSuccessStatusCode)
-        {
-            return false;
-        }
-
-        var json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-        using var document = JsonDocument.Parse(json);
-        return document.RootElement.TryGetProperty("playback", out var playback)
-            && playback.ValueKind == JsonValueKind.Object
-            && playback.TryGetProperty("is_playing", out var isPlaying)
-            && isPlaying.ValueKind == JsonValueKind.True;
-    }
-
-}
-
-static class NativeMusicSave
-{
-    // Spirit City (build 2.4.1) serializes the SCLS_MusicPlayer save's "IsPlaying" BoolProperty
-    // ONLY while playing and omits the whole property when paused. So the presence of the
-    // "IsPlaying" property name is itself the play signal. We match the full property name rather
-    // than a bare "Playing" substring so an unrelated string in a future build cannot false-match
-    // (the class name "SAVE_Sessions_MusicPlayer_C" does not contain "IsPlaying").
-    private static readonly byte[] PlayingToken = Encoding.UTF8.GetBytes("IsPlaying");
-
-    // Shuffle uses the same conditional serialization as IsPlaying: the "isShuffle" BoolProperty is
-    // written only while shuffle is ON and omitted when off, so presence == shuffle on. (Verified
-    // in build 2.4.1. Repeat/loop and next/previous are NOT written to any save, so they cannot be
-    // mapped from the native bar.)
-    private static readonly byte[] ShuffleToken = Encoding.UTF8.GetBytes("isShuffle");
-
-    // Repeat/loop uses the same conditional serialization: "isLoop" is written only while on.
-    private static readonly byte[] LoopToken = Encoding.UTF8.GetBytes("isLoop");
-
-    public static SaveSnapshot Read(string musicSavePath)
-    {
-        try
-        {
-            var file = new FileInfo(musicSavePath);
-            if (!file.Exists)
-            {
-                return SaveSnapshot.NotPlaying;
-            }
-
-            using var stream = new FileStream(
-                musicSavePath,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete
-            );
-            if (stream.Length <= 0 || stream.Length > 1024 * 1024)
-            {
-                return SaveSnapshot.NotPlaying;
-            }
-
-            var buffer = new byte[stream.Length];
-            var bytesRead = stream.Read(buffer, 0, buffer.Length);
-            return new SaveSnapshot(
-                Contains(buffer, bytesRead, PlayingToken),
-                stream.Length,
-                file.LastWriteTimeUtc,
-                TryReadTaggedInt32(buffer, bytesRead, "currentPlaylistID"),
-                TryReadTaggedDouble(buffer, bytesRead, "currentVolume"),
-                Contains(buffer, bytesRead, ShuffleToken),
-                Contains(buffer, bytesRead, LoopToken)
-            );
-        }
-        catch
-        {
-            return SaveSnapshot.NotPlaying;
-        }
-    }
-
-    private static bool Contains(byte[] buffer, int length, byte[] needle)
-    {
-        if (needle.Length == 0 || length < needle.Length)
-        {
-            return false;
-        }
-
-        return buffer.AsSpan(0, length).IndexOf(needle) >= 0;
-    }
-
-    private static int? TryReadTaggedInt32(byte[] buffer, int length, string propertyName)
-    {
-        var nameBytes = Encoding.UTF8.GetBytes($"{propertyName}\0");
-        var nameIndex = buffer.AsSpan(0, length).IndexOf(nameBytes);
-        if (nameIndex < 0)
-        {
-            return null;
-        }
-
-        var typeLengthOffset = nameIndex + nameBytes.Length;
-        if (typeLengthOffset + 4 > length)
-        {
-            return null;
-        }
-
-        var typeLength = BitConverter.ToInt32(buffer, typeLengthOffset);
-        if (typeLength <= 0 || typeLength > 128)
-        {
-            return null;
-        }
-
-        var typeOffset = typeLengthOffset + 4;
-        var valueOffset = typeOffset + typeLength + 9;
-        if (valueOffset + 4 > length)
-        {
-            return null;
-        }
-
-        var typeName = Encoding.UTF8.GetString(buffer, typeOffset, typeLength).TrimEnd('\0');
-        if (!typeName.Equals("IntProperty", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        return BitConverter.ToInt32(buffer, valueOffset);
-    }
-
-    private static double? TryReadTaggedDouble(byte[] buffer, int length, string propertyName)
-    {
-        var nameBytes = Encoding.UTF8.GetBytes($"{propertyName}\0");
-        var nameIndex = buffer.AsSpan(0, length).IndexOf(nameBytes);
-        if (nameIndex < 0)
-        {
-            return null;
-        }
-
-        var typeLengthOffset = nameIndex + nameBytes.Length;
-        if (typeLengthOffset + 4 > length)
-        {
-            return null;
-        }
-
-        var typeLength = BitConverter.ToInt32(buffer, typeLengthOffset);
-        if (typeLength <= 0 || typeLength > 128)
-        {
-            return null;
-        }
-
-        var typeOffset = typeLengthOffset + 4;
-        var valueOffset = typeOffset + typeLength + 9;
-        if (valueOffset + 8 > length)
-        {
-            return null;
-        }
-
-        var typeName = Encoding.UTF8.GetString(buffer, typeOffset, typeLength).TrimEnd('\0');
-        if (!typeName.Equals("DoubleProperty", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        return BitConverter.ToDouble(buffer, valueOffset);
-    }
-}
-
-static class CustomMusicSave
-{
-    public static string? ReadImportFolderAddress(string customMusicSavePath)
-    {
-        try
-        {
-            if (!File.Exists(customMusicSavePath))
-            {
-                return null;
-            }
-
-            var buffer = File.ReadAllBytes(customMusicSavePath);
-            return TryReadTaggedString(buffer, buffer.Length, "ImportFolderAddress");
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static string? TryReadTaggedString(byte[] buffer, int length, string propertyName)
-    {
-        var nameBytes = Encoding.UTF8.GetBytes($"{propertyName}\0");
-        var nameIndex = buffer.AsSpan(0, length).IndexOf(nameBytes);
-        if (nameIndex < 0)
-        {
-            return null;
-        }
-
-        var typeLengthOffset = nameIndex + nameBytes.Length;
-        if (typeLengthOffset + 4 > length)
-        {
-            return null;
-        }
-
-        var typeLength = BitConverter.ToInt32(buffer, typeLengthOffset);
-        if (typeLength <= 0 || typeLength > 128)
-        {
-            return null;
-        }
-
-        var typeOffset = typeLengthOffset + 4;
-        var valueLengthOffset = typeOffset + typeLength + 9;
-        if (valueLengthOffset + 4 > length)
-        {
-            return null;
-        }
-
-        var typeName = Encoding.UTF8.GetString(buffer, typeOffset, typeLength).TrimEnd('\0');
-        if (!typeName.Equals("StrProperty", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        // UE FString: a positive length means UTF-8/ANSI (1 byte per unit); a negative length means
-        // UTF-16LE (2 bytes per unit). The magnitude counts code units including the null
-        // terminator. Non-ASCII import folders (e.g. a Japanese artist name) are stored UTF-16, so
-        // both encodings must be decoded or the proxy would look "not selected" to the patcher.
-        var rawLength = BitConverter.ToInt32(buffer, valueLengthOffset);
-        if (rawLength == 0 || Math.Abs((long)rawLength) > 8192)
-        {
-            return null;
-        }
-
-        var isUtf16 = rawLength < 0;
-        var byteLength = isUtf16 ? -rawLength * 2 : rawLength;
-        var valueOffset = valueLengthOffset + 4;
-        if (valueOffset + byteLength > length)
-        {
-            return null;
-        }
-
-        return (isUtf16 ? Encoding.Unicode : Encoding.UTF8)
-            .GetString(buffer, valueOffset, byteLength)
-            .TrimEnd('\0')
-            .Trim();
-    }
-}
-
-sealed class SpotifyProxyDetector
-{
-    private readonly string customMusicSavePath;
-    private readonly string? spotifyProxyFolder;
-    private string? cachedImportFolder;
-    private DateTime cachedImportFolderTimestamp = DateTime.MinValue;
-
-    public SpotifyProxyDetector(string customMusicSavePath, string? spotifyProxyFolder)
-    {
-        this.customMusicSavePath = customMusicSavePath;
-        this.spotifyProxyFolder = string.IsNullOrWhiteSpace(spotifyProxyFolder)
-            ? null
-            : NormalizePath(spotifyProxyFolder);
-    }
-
-    public bool IsEnabled => spotifyProxyFolder is not null;
-
-    public bool IsProxy(SaveSnapshot snapshot)
-    {
-        return IsEnabled
-            && snapshot.CurrentPlaylistId is >= 200 and < 300
-            && PathsEqual(GetImportFolder(), spotifyProxyFolder);
-    }
-
-    private string? GetImportFolder()
-    {
-        try
-        {
-            var lastWriteTime = File.Exists(customMusicSavePath)
-                ? File.GetLastWriteTimeUtc(customMusicSavePath)
-                : DateTime.MinValue;
-            if (lastWriteTime == cachedImportFolderTimestamp)
-            {
-                return cachedImportFolder;
-            }
-
-            cachedImportFolderTimestamp = lastWriteTime;
-            cachedImportFolder = NormalizePath(CustomMusicSave.ReadImportFolderAddress(customMusicSavePath));
-            return cachedImportFolder;
-        }
-        catch
-        {
-            cachedImportFolderTimestamp = DateTime.MinValue;
-            cachedImportFolder = null;
-            return null;
-        }
-    }
-
-    private static bool PathsEqual(string? left, string? right)
-    {
-        return left is not null
-            && right is not null
-            && left.Equals(right, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string? NormalizePath(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return null;
-        }
-
-        var normalized = path.Replace('/', Path.DirectorySeparatorChar).Trim();
-        try
-        {
-            normalized = Path.GetFullPath(normalized);
-        }
-        catch
-        {
-            return null;
-        }
-
-        return normalized.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-    }
-}
-
-sealed class SpotifyProxyController : IDisposable
-{
-    private static readonly TimeSpan SpotifyPlayEnforcementInterval = TimeSpan.FromSeconds(4);
-    private readonly string musicSavePath;
-    private readonly string bridgeBaseUrl;
-    private readonly SpotifyProxyDetector spotifyProxyDetector;
-    private readonly bool quiet;
-    private readonly HttpClient http = new();
-    private Thread? thread;
-    private volatile bool stopping;
-    private bool? wasProxyPlaying;
-    private readonly Func<bool> isGameAlive;
-    private DateTimeOffset nextSpotifyPlayEnforcement = DateTimeOffset.MinValue;
-    // Baselines for native -> Spotify mapping. Null means "not yet baselined for this proxy
-    // session"; the first observed value becomes the baseline and is NOT pushed, so entering the
-    // proxy never clobbers Spotify's existing volume/shuffle. Only later changes are forwarded.
-    private int? lastVolumePercent;
-    private bool? lastShuffle;
-    private bool? lastLoop;
-
-    public SpotifyProxyController(
-        string musicSavePath,
-        string bridgeBaseUrl,
-        SpotifyProxyDetector spotifyProxyDetector,
-        Func<bool> isGameAlive,
-        bool quiet
-    )
-    {
-        this.musicSavePath = musicSavePath;
-        this.bridgeBaseUrl = bridgeBaseUrl;
-        this.spotifyProxyDetector = spotifyProxyDetector;
-        this.isGameAlive = isGameAlive;
-        this.quiet = quiet;
-        http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-    }
-
-    public void Start(TimeSpan pollInterval)
-    {
-        thread = new Thread(() =>
-        {
-            while (!stopping)
-            {
-                Poll();
-                Thread.Sleep(pollInterval);
-            }
-        })
-        {
-            IsBackground = true,
-            Name = "Spirit Sync Spotify proxy controller",
-        };
-        thread.Start();
-    }
-
-    public void Stop()
-    {
-        stopping = true;
-        thread?.Join(TimeSpan.FromSeconds(1));
-    }
-
-    public void Dispose()
-    {
-        Stop();
-        http.Dispose();
-    }
-
-    private void Poll()
-    {
-        if (!isGameAlive())
-        {
-            stopping = true;
-            return;
-        }
-
-        var snapshot = NativeMusicSave.Read(musicSavePath);
-        if (!spotifyProxyDetector.IsProxy(snapshot))
-        {
-            wasProxyPlaying = null;
-            lastVolumePercent = null;
-            lastShuffle = null;
-            lastLoop = null;
-            return;
-        }
-
-        SyncVolume(snapshot);
-        SyncShuffle(snapshot);
-        SyncRepeat(snapshot);
-
-        var changed = wasProxyPlaying != snapshot.IsPlaying;
-        var enforcementDue = snapshot.IsPlaying
-            && DateTimeOffset.UtcNow >= nextSpotifyPlayEnforcement;
-
-        if (changed || enforcementDue)
-        {
-            if (snapshot.IsPlaying)
-            {
-                PlaySpotifyIfNeeded(changed ? "proxy-play" : "proxy-still-playing");
-                nextSpotifyPlayEnforcement = DateTimeOffset.UtcNow + SpotifyPlayEnforcementInterval;
-            }
-            else
-            {
-                PauseSpotifyIfPlaying("proxy-pause");
-            }
-        }
-
-        wasProxyPlaying = snapshot.IsPlaying;
-    }
-
-    private void PlaySpotifyIfNeeded(string reason)
-    {
-        try
-        {
-            if (IsSpotifyPlaying())
-            {
-                return;
-            }
-
-            using var content = new StringContent("{}", Encoding.UTF8, "application/json");
-            using var response = http.PostAsync($"{bridgeBaseUrl}/api/player/play", content)
-                .GetAwaiter()
-                .GetResult();
-
-            if (!quiet)
-            {
-                Console.WriteLine(
-                    response.IsSuccessStatusCode
-                        ? $"spotifyProxyPlayedSpotify=true reason={reason}"
-                        : $"spotifyProxyPlayedSpotify=false reason={reason} status={(int)response.StatusCode}"
-                );
-            }
-        }
-        catch (Exception error)
-        {
-            if (!quiet)
-            {
-                Console.WriteLine($"spotifyProxyPlayedSpotify=false reason={reason} error={error.Message}");
-            }
-        }
-    }
-
-    private void PauseSpotifyIfPlaying(string reason)
-    {
-        try
-        {
-            if (!IsSpotifyPlaying())
-            {
-                return;
-            }
-
-            using var content = new StringContent("{}", Encoding.UTF8, "application/json");
-            using var response = http.PostAsync($"{bridgeBaseUrl}/api/player/pause", content)
-                .GetAwaiter()
-                .GetResult();
-
-            if (!quiet)
-            {
-                Console.WriteLine(
-                    response.IsSuccessStatusCode
-                        ? $"spotifyProxyPausedSpotify=true reason={reason}"
-                        : $"spotifyProxyPausedSpotify=false reason={reason} status={(int)response.StatusCode}"
-                );
-            }
-        }
-        catch (Exception error)
-        {
-            if (!quiet)
-            {
-                Console.WriteLine($"spotifyProxyPausedSpotify=false reason={reason} error={error.Message}");
-            }
-        }
-    }
-
-    private void SyncVolume(SaveSnapshot snapshot)
-    {
-        if (snapshot.Volume is not double volume)
-        {
-            return;
-        }
-
-        var percent = Math.Clamp((int)Math.Round(volume * 100), 0, 100);
-        if (lastVolumePercent is null)
-        {
-            lastVolumePercent = percent; // baseline; do not push on first sight
-            return;
-        }
-
-        if (percent == lastVolumePercent)
-        {
-            return;
-        }
-
-        lastVolumePercent = percent;
-        PostPlayerCommand(
-            "/api/player/volume",
-            $"{{\"volume\":{percent}}}",
-            $"spotifyProxyVolume={percent}"
-        );
-    }
-
-    private void SyncShuffle(SaveSnapshot snapshot)
-    {
-        if (lastShuffle is null)
-        {
-            lastShuffle = snapshot.IsShuffle; // baseline; do not push on first sight
-            return;
-        }
-
-        if (snapshot.IsShuffle == lastShuffle)
-        {
-            return;
-        }
-
-        lastShuffle = snapshot.IsShuffle;
-        PostPlayerCommand(
-            "/api/player/shuffle",
-            $"{{\"state\":{(snapshot.IsShuffle ? "true" : "false")}}}",
-            $"spotifyProxyShuffle={snapshot.IsShuffle}"
-        );
-    }
-
-    private void SyncRepeat(SaveSnapshot snapshot)
-    {
-        if (lastLoop is null)
-        {
-            lastLoop = snapshot.IsLoop; // baseline; do not push on first sight
-            return;
-        }
-
-        if (snapshot.IsLoop == lastLoop)
-        {
-            return;
-        }
-
-        lastLoop = snapshot.IsLoop;
-        // Native loop is a single on/off; map on -> repeat the playlist, off -> no repeat.
-        var state = snapshot.IsLoop ? "context" : "off";
-        PostPlayerCommand(
-            "/api/player/repeat",
-            $"{{\"state\":\"{state}\"}}",
-            $"spotifyProxyRepeat={state}"
-        );
-    }
-
-    private void PostPlayerCommand(string path, string jsonBody, string label)
-    {
-        try
-        {
-            using var content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
-            using var response = http.PostAsync($"{bridgeBaseUrl}{path}", content)
-                .GetAwaiter()
-                .GetResult();
-
-            if (!quiet)
-            {
-                Console.WriteLine(
-                    response.IsSuccessStatusCode
-                        ? $"{label} ok=true"
-                        : $"{label} ok=false status={(int)response.StatusCode}"
-                );
-            }
-        }
-        catch (Exception error)
-        {
-            if (!quiet)
-            {
-                Console.WriteLine($"{label} ok=false error={error.Message}");
-            }
-        }
-    }
-
-    private bool IsSpotifyPlaying()
-    {
-        using var response = http.GetAsync($"{bridgeBaseUrl}/api/status")
-            .GetAwaiter()
-            .GetResult();
-        if (!response.IsSuccessStatusCode)
-        {
-            return false;
-        }
-
-        var json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-        using var document = JsonDocument.Parse(json);
-        return document.RootElement.TryGetProperty("playback", out var playback)
-            && playback.ValueKind == JsonValueKind.Object
-            && playback.TryGetProperty("is_playing", out var isPlaying)
-            && isPlaying.ValueKind == JsonValueKind.True;
-    }
-}
-
-// Maps native next/previous on the Custom proxy bar to Spotify. The save records no track index,
-// so instead the proxy is a multi-track playlist of identically-silent tracks with uniform names;
-// the game references the CURRENT track's title far more often in memory than the others, so the
-// title with the most occurrences identifies the current index. A change in that index means the
-// user pressed native next/previous, which we forward to Spotify. See "Verified Native Save
-// Behavior" in AGENTS.md. This is best-effort and fail-safe: ambiguous scans are ignored.
-sealed class NativeTrackController : IDisposable
-{
-    private readonly int processId;
-    private readonly string musicSavePath;
-    private readonly string bridgeBaseUrl;
-    private readonly SpotifyProxyDetector detector;
-    private readonly bool quiet;
-    private readonly HttpClient http = new();
-    private readonly int trackCount; // tracks in game order (= file creation order)
-    private readonly byte[][] displayNeedles; // UTF-16 file name without extension + null
-    private readonly byte[][] fileNeedles; // UTF-16 full file name (with .wav) + null
-    private readonly byte[]? prefixNeedle; // UTF-16 shared name prefix (e.g. "Spotify "); regions without it hold no slot name and are skipped to keep the scan fast
-    // The slot-name strings live in small heap pools (measured <=3MB). The game also commits
-    // multi-GB asset/render buffers that never hold them, so skipping any region larger than this
-    // cuts the per-scan read from ~5GB to a few MB (a ~20s scan becomes well under a second). One
-    // reused buffer avoids allocating tens of thousands of arrays per scan.
-    private const int ScanRegionCapBytes = 16 * 1024 * 1024;
-    private readonly byte[] scanBuffer = new byte[ScanRegionCapBytes];
-    private Thread? thread;
-    private volatile bool stopping;
-    private int? lastIndex;
-    private readonly Func<bool> isGameAlive;
-
-    public NativeTrackController(
-        int processId,
-        string musicSavePath,
-        string bridgeBaseUrl,
-        SpotifyProxyDetector detector,
-        string proxyFolder,
-        Func<bool> isGameAlive,
-        bool quiet
-    )
-    {
-        this.processId = processId;
-        this.musicSavePath = musicSavePath;
-        this.bridgeBaseUrl = bridgeBaseUrl;
-        this.detector = detector;
-        this.isGameAlive = isGameAlive;
-        this.quiet = quiet;
-        http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-
-        // The game references the current track by both its display name and its file name; we
-        // count both so the current track stands out from the others even when the music panel is
-        // closed (only the now-playing bar copy remains).
-        var fileNames = LoadTrackFileNames(proxyFolder);
-        trackCount = fileNames.Length;
-        displayNeedles = fileNames
-            .Select(name => Encoding.Unicode.GetBytes(Path.GetFileNameWithoutExtension(name) + "\0"))
-            .ToArray();
-        fileNeedles = fileNames
-            .Select(name => Encoding.Unicode.GetBytes(name + "\0"))
-            .ToArray();
-
-        // Every slot name shares a prefix (the launcher names them "Spotify 01".."Spotify NN", so the
-        // prefix is "Spotify "). A region that does not contain the prefix cannot contain any slot
-        // name, so one cheap prefix check lets the scan skip the per-slot counting on the vast
-        // majority of regions — turning a ~20s full scan into a sub-second one.
-        var prefix = LongestCommonPrefix(fileNames.Select(name => Path.GetFileNameWithoutExtension(name)).ToArray());
-        prefixNeedle = prefix.Length >= 3 ? Encoding.Unicode.GetBytes(prefix) : null;
-    }
-
-    private static string LongestCommonPrefix(string[] values)
-    {
-        if (values.Length == 0)
-        {
-            return string.Empty;
-        }
-
-        var prefix = values[0];
-        foreach (var value in values)
-        {
-            var limit = Math.Min(prefix.Length, value.Length);
-            var k = 0;
-            while (k < limit && prefix[k] == value[k])
-            {
-                k += 1;
-            }
-
-            prefix = prefix[..k];
-            if (prefix.Length == 0)
-            {
-                break;
-            }
-        }
-
-        return prefix;
-    }
-
-    // Needs at least two tracks for next/previous to move an index.
-    public bool IsUsable => trackCount >= 2;
-
-    public void Start(TimeSpan pollInterval)
-    {
-        thread = new Thread(() =>
-        {
-            while (!stopping)
-            {
-                try
-                {
-                    Poll();
-                }
-                catch
-                {
-                    // Best-effort; never let a scan failure crash the patcher.
-                }
-
-                Thread.Sleep(pollInterval);
-            }
-        })
-        {
-            IsBackground = true,
-            Name = "Spirit Sync native track controller",
-        };
-        thread.Start();
-    }
-
-    public void Stop()
-    {
-        stopping = true;
-        thread?.Join(TimeSpan.FromSeconds(2));
-    }
-
-    public void Dispose()
-    {
-        Stop();
-        http.Dispose();
-    }
-
-    private static string[] LoadTrackFileNames(string? proxyFolder)
-    {
-        if (string.IsNullOrWhiteSpace(proxyFolder))
-        {
-            return Array.Empty<string>();
-        }
-
-        try
-        {
-            // Order by creation time to match how the game lists custom tracks, so a +1 step in
-            // this list corresponds to native "next".
-            return new DirectoryInfo(proxyFolder)
-                .GetFiles("*.wav")
-                .OrderBy(file => file.CreationTimeUtc)
-                .ThenBy(file => file.Name, StringComparer.Ordinal)
-                .Select(file => file.Name)
-                .ToArray();
-        }
-        catch
-        {
-            return Array.Empty<string>();
-        }
-    }
-
-    private void Poll()
-    {
-        if (!isGameAlive())
-        {
-            stopping = true;
-            return;
-        }
-
-        var snapshot = NativeMusicSave.Read(musicSavePath);
-        if (!detector.IsProxy(snapshot))
-        {
-            lastIndex = null; // re-baseline next time the proxy becomes active
-            return;
-        }
-
-        var index = DetectCurrentIndex();
-        if (index < 0)
-        {
-            return; // ambiguous scan; keep the last known index
-        }
-
-        if (lastIndex is null)
-        {
-            lastIndex = index; // baseline; do not skip on first detection
-            return;
-        }
-
-        if (index == lastIndex)
-        {
-            return;
-        }
-
-        var previous = lastIndex.Value;
-        lastIndex = index;
-
-        var count = trackCount;
-        var forward = ((index - previous) % count + count) % count; // steps moving forward on the ring
-        if (forward == 0)
-        {
-            return;
-        }
-
-        if (snapshot.IsShuffle)
-        {
-            PostSkip(true, $"nativeIndex {previous}->{index} (shuffle)"); // random slot; one Spotify next
-            return;
-        }
-
-        // Move the shorter way around the ring and forward exactly that many Spotify skips. Several
-        // quick native presses land between scans, so the index can jump multiple slots at once; if
-        // we only ever sent one skip, those extra presses would be silently dropped.
-        var next = forward <= count - forward;
-        var steps = next ? forward : count - forward;
-        for (var step = 0; step < steps; step += 1)
-        {
-            PostSkip(next, $"nativeIndex {previous}->{index} step {step + 1}/{steps}");
-        }
-    }
-
-    private int DetectCurrentIndex()
-    {
-        using var handle = Native.OpenProcess(
-            ProcessAccess.QueryInformation | ProcessAccess.VirtualMemoryRead,
-            false,
-            processId
-        );
-        if (handle.IsInvalid)
-        {
-            return -1;
-        }
-
-        var displayCounts = new long[trackCount];
-        var fileCounts = new long[trackCount];
-        var address = IntPtr.Zero;
-        var infoSize = (nuint)Marshal.SizeOf<MEMORY_BASIC_INFORMATION>();
-        while (Native.VirtualQueryEx(handle, address, out var info, infoSize) != 0)
-        {
-            var regionSize = checked((long)info.RegionSize);
-            var nextAddress = info.BaseAddress.ToInt64() + regionSize;
-            if (nextAddress <= address.ToInt64())
-            {
-                break;
-            }
-
-            address = new IntPtr(nextAddress);
-
-            // The track-title strings are runtime allocations in private committed heap. Limiting
-            // the scan to that keeps it far lighter than a full-process scan.
-            if (info.State != MemoryState.Commit || info.Type != MemoryType.Private)
-            {
-                continue;
-            }
-
-            var protect = info.Protect & ~MemoryProtect.Guard;
-            var readable = protect is MemoryProtect.ReadWrite
-                or MemoryProtect.ReadOnly
-                or MemoryProtect.WriteCopy
-                or MemoryProtect.ExecuteRead
-                or MemoryProtect.ExecuteReadWrite
-                or MemoryProtect.ExecuteWriteCopy;
-            if (!readable || regionSize <= 0 || regionSize > ScanRegionCapBytes)
-            {
-                continue;
-            }
-
-            if (!Native.ReadProcessMemory(handle, info.BaseAddress, scanBuffer, (int)regionSize, out var read) || read == 0)
-            {
-                continue;
-            }
-
-            // Cheap reject: skip the 24 per-slot scans on any region that lacks the shared name
-            // prefix entirely (almost all of them).
-            if (prefixNeedle is not null && scanBuffer.AsSpan(0, read).IndexOf(prefixNeedle) < 0)
-            {
-                continue;
-            }
-
-            for (var i = 0; i < trackCount; i += 1)
-            {
-                displayCounts[i] += CountOccurrences(scanBuffer, read, displayNeedles[i]);
-                fileCounts[i] += CountOccurrences(scanBuffer, read, fileNeedles[i]);
-            }
-        }
-
-        // The current track is referenced more than any other slot. Prefer the DISPLAY-name signal:
-        // measured live in 2.4.1, the playing slot's title out-counts every other slot by a clean,
-        // stable margin (e.g. 7 vs 4 with the panel open) and the previously-played slot drops
-        // straight back to the baseline. The file-name and full-path signals linger for the
-        // previous track after a skip (the audio subsystem keeps them resident), so summing them in
-        // can erode or tie the margin. Use display alone when it is decisive; fall back to
-        // display+file only if it is not (e.g. the music panel is closed, where display references
-        // are sparse). Require a clear margin so a transient or tied scan never causes a phantom skip.
-        var combined = new long[trackCount];
-        for (var i = 0; i < trackCount; i += 1)
-        {
-            combined[i] = displayCounts[i] + fileCounts[i];
-        }
-
-        var byDisplay = Argmax(displayCounts);
-        if (byDisplay.best >= 0 && byDisplay.bestCount >= byDisplay.secondCount + 2)
-        {
-            return byDisplay.best;
-        }
-
-        var bySum = Argmax(combined);
-        return bySum.best >= 0 && bySum.bestCount >= bySum.secondCount + 2 ? bySum.best : -1;
-    }
-
-    private static (int best, long bestCount, long secondCount) Argmax(long[] counts)
-    {
-        var best = -1;
-        long bestCount = 0;
-        long secondCount = 0;
-        for (var i = 0; i < counts.Length; i += 1)
-        {
-            if (counts[i] > bestCount)
-            {
-                secondCount = bestCount;
-                bestCount = counts[i];
-                best = i;
-            }
-            else if (counts[i] > secondCount)
-            {
-                secondCount = counts[i];
-            }
-        }
-
-        return (best, bestCount, secondCount);
-    }
-
-    private static long CountOccurrences(byte[] buffer, int length, byte[] needle)
-    {
-        if (needle.Length == 0)
-        {
-            return 0;
-        }
-
-        long count = 0;
-        var offset = 0;
-        var span = buffer.AsSpan(0, length);
-        while (offset <= span.Length - needle.Length)
-        {
-            var index = span[offset..].IndexOf(needle);
-            if (index < 0)
-            {
-                break;
-            }
-
-            count += 1;
-            offset += index + needle.Length;
-        }
-
-        return count;
-    }
-
-    private void PostSkip(bool next, string reason)
-    {
-        var path = next ? "/api/player/next" : "/api/player/previous";
-        try
-        {
-            using var content = new StringContent("{}", Encoding.UTF8, "application/json");
-            using var response = http.PostAsync($"{bridgeBaseUrl}{path}", content)
-                .GetAwaiter()
-                .GetResult();
-            if (!quiet)
-            {
-                Console.WriteLine(
-                    $"spotifyProxySkip={(next ? "next" : "previous")} reason={reason} ok={response.IsSuccessStatusCode}"
-                );
-            }
-        }
-        catch (Exception error)
-        {
-            if (!quiet)
-            {
-                Console.WriteLine($"spotifyProxySkip={(next ? "next" : "previous")} reason={reason} error={error.Message}");
-            }
-        }
-    }
-}
-
-sealed record SaveSnapshot(
-    bool IsPlaying,
-    long Length,
-    DateTime LastWriteTimeUtc,
-    int? CurrentPlaylistId,
-    double? Volume,
-    bool IsShuffle,
-    bool IsLoop
-)
-{
-    public static readonly SaveSnapshot NotPlaying = new(false, 0, DateTime.MinValue, null, null, false, false);
 }
 
 [Flags]

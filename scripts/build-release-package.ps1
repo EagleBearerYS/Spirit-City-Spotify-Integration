@@ -1,150 +1,97 @@
 param(
-    [string] $Version = "0.1.0"
+    [ValidatePattern('^\d{1,5}\.\d{1,5}\.\d{1,5}$')]
+    [string] $Version,
+    [switch] $NoBundledNode
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'spirit-sync-install-common.ps1')
+. (Join-Path $PSScriptRoot 'build-spirit-sync-runtime.ps1')
 
-function Assert-ChildPath {
-    param(
-        [Parameter(Mandatory)] [string] $Parent,
-        [Parameter(Mandatory)] [string] $Child
-    )
+$repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$current = (Get-Content -LiteralPath (Join-Path $repo 'package.json') -Raw | ConvertFrom-Json).version
+if (-not $Version) { $Version = $current }
+if ($Version -ne $current -or $Version -notmatch '^\d{1,5}\.\d{1,5}\.\d{1,5}$') {
+    throw "Set package.json and package-lock.json to the release version first. Project version: $current"
+}
+Assert-SpiritSyncSystemNode
+Assert-SpiritSyncTemplate $repo '.env.example'
+Assert-SpiritSyncTemplate $repo 'spirit-sync.env.example'
+& node.exe -e "const p=require(process.argv[1]); if (p.version!==process.argv[2] || p.packages[''].version!==p.version) process.exit(1)" (Join-Path $repo 'package-lock.json') $Version
+if ($LASTEXITCODE -ne 0) { throw 'Lock file version mismatch.' }
+$artifacts = Join-Path $repo 'artifacts'
+Assert-SpiritSyncChild $repo $artifacts
+[IO.Directory]::CreateDirectory($artifacts) | Out-Null
+$work = Join-Path $artifacts ('.release-' + [IO.Path]::GetRandomFileName())
+$stage = Join-Path $work 'package'
+$suffix = if ($NoBundledNode) { '-no-node' } else { '' }
+$zip = Join-Path $artifacts "SpiritSync-$Version-windows$suffix.zip"
+$setup = Join-Path $artifacts 'SpiritSyncSetup.exe'
+$tempZip = Join-Path $work 'release.zip'
+Assert-SpiritSyncChild $artifacts $work
+Assert-SpiritSyncChild $artifacts $zip
+Assert-SpiritSyncChild $artifacts $setup
+if (Test-Path -LiteralPath $work) { throw "Temporary path already in use: $work" }
 
-    $resolvedParent = [System.IO.Path]::GetFullPath($Parent).TrimEnd('\') + '\'
-    $resolvedChild = [System.IO.Path]::GetFullPath($Child)
-
-    if (-not $resolvedChild.StartsWith($resolvedParent, [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "Refusing to modify path outside ${resolvedParent}: ${resolvedChild}"
-    }
+function Publish-Artifact([string] $Source, [string] $Destination) {
+    Assert-SpiritSyncChild $artifacts $Destination
+    if ([IO.File]::Exists($Destination)) { [IO.File]::Replace($Source, $Destination, [NullString]::Value) }
+    else { [IO.File]::Move($Source, $Destination) }
+    $hash = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant()
+    Assert-SpiritSyncChild $artifacts "$Destination.sha256"
+    [IO.File]::WriteAllText("$Destination.sha256", "$hash  " + [IO.Path]::GetFileName($Destination) + [Environment]::NewLine)
+    Write-Host "Built $Destination ($hash)"
 }
 
-function Reset-Directory {
-    param(
-        [Parameter(Mandatory)] [string] $Path,
-        [Parameter(Mandatory)] [string] $AllowedParent
-    )
-
-    Assert-ChildPath -Parent $AllowedParent -Child $Path
-    if (Test-Path -LiteralPath $Path) {
-        Remove-Item -LiteralPath $Path -Recurse -Force
-    }
-
-    New-Item -ItemType Directory -Path $Path -Force | Out-Null
-}
-
-function Copy-Directory {
-    param(
-        [Parameter(Mandatory)] [string] $Source,
-        [Parameter(Mandatory)] [string] $Destination,
-        [Parameter(Mandatory)] [string] $AllowedParent
-    )
-
-    Assert-ChildPath -Parent $AllowedParent -Child $Destination
-    Copy-Item -LiteralPath $Source -Destination $Destination -Recurse -Force
-}
-
-$repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
-$artifactsRoot = Join-Path $repoRoot "artifacts"
-$stageRoot = Join-Path $artifactsRoot "SpiritSync-$Version"
-$binRoot = Join-Path $stageRoot "bin"
-$zipPath = Join-Path $artifactsRoot "SpiritSync-$Version-windows.zip"
-$publishRoot = Join-Path $artifactsRoot "publish"
-
-Reset-Directory -Path $stageRoot -AllowedParent $artifactsRoot
-Reset-Directory -Path $binRoot -AllowedParent $stageRoot
-Reset-Directory -Path $publishRoot -AllowedParent $artifactsRoot
-
-Push-Location $repoRoot
 try {
-    npm run build
+    New-SpiritSyncRuntime $repo $work $stage
+    if (-not $NoBundledNode) { Add-SpiritSyncNode $work $stage }
+    $index = @(Get-SpiritSyncPackageIndex $stage)
+    [IO.File]::WriteAllLines((Join-Path $stage 'bin\runtime-files.txt'), [string[]]$index)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if (-not $NoBundledNode) {
+        # The one-file installer contains the exact runtime, without the two ZIP wrappers.
+        $payload = Join-Path $work 'payload.zip'
+        [IO.Compression.ZipFile]::CreateFromDirectory($stage, $payload)
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $payload).Hash
+        $setupDir = Join-Path $work 'setup'
+        $options = @('-c','Release',"-p:Version=$Version","-p:SetupPayload=$payload","-p:PayloadSha256=$hash",
+            '-p:DebugType=none','-p:DebugSymbols=false','--artifacts-path',(Join-Path $work 'dotnet'),'-o',$setupDir)
+        & dotnet build (Join-Path $repo 'tools\SpiritSyncSetup\SpiritSyncSetup.csproj') @options
+        if ($LASTEXITCODE -ne 0) { throw 'Building Spirit Sync Setup failed.' }
+        $newSetup = Join-Path $setupDir 'SpiritSyncSetup.exe'
+        if ([IO.FileInfo]::new($newSetup).Length -lt [IO.FileInfo]::new($payload).Length) { throw 'Missing installer payload.' }
+    }
+    foreach ($tool in 'SpiritSyncInstaller','SpiritSyncUninstaller') {
+        Publish-SpiritSyncBinary $repo $work $tool (Join-Path $stage "$tool.exe")
+    }
+    foreach ($name in 'README.md','LICENSE','THIRD_PARTY_NOTICES.md','.env.example','SECURITY.md','PRIVACY.md',
+        'CHANGELOG.md','docs\guide.md','docs\images\library.png',
+        'docs\images\devices.png','docs\images\custom.png','docs\images\setup.png','docs\images\installer.png') {
+        Assert-SpiritSyncChild $repo (Join-Path $repo $name)
+        $file = Join-Path $stage $name
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file)) | Out-Null
+        [IO.File]::Copy((Join-Path $repo $name), $file)
+    }
+
+    $contents = @(Get-SpiritSyncFiles $stage)
+    foreach ($required in 'SpiritSyncInstaller.exe','SpiritSyncUninstaller.exe','bin\SpiritCity.exe','bin\SpiritCityRuntimePatch.exe',
+        'bin\runtime-files.txt','dist\server.js','public\ingame.html','node_modules\express\package.json','scripts\repair-spirit-sync-launcher.ps1') {
+        if ($contents -notcontains $required) { throw "Release is missing $required." }
+    }
+    foreach ($item in $contents) {
+        if ($item -match '(^|\\)(test|tests|__tests__|\.github)\\|\.(test|spec)\.') {
+            throw "Refusing to package test or development files: $item"
+        }
+        if ($item -match '(^|\\)(\.env|spirit-sync\.env|\.spotify-tokens\.json|\.spirit-sync-native-export\.json|.*\.log)$') {
+            throw "Refusing to package a private file: $item"
+        }
+    }
+
+    [IO.Compression.ZipFile]::CreateFromDirectory($stage, $tempZip)
+    Publish-Artifact $tempZip $zip
+    if (-not $NoBundledNode) { Publish-Artifact $newSetup $setup }
 }
 finally {
-    Pop-Location
+    Remove-SpiritSyncWorkFolder $artifacts $work
 }
-
-$projects = @(
-    @{
-        Project = "tools\SpiritSyncLauncher\SpiritSyncLauncher.csproj"
-        Output = "launcher"
-        CopyTo = Join-Path $binRoot "SpiritCity.exe"
-    }
-    @{
-        Project = "tools\SpiritCityRuntimePatch\SpiritCityRuntimePatch.csproj"
-        Output = "runtime-patcher"
-        CopyTo = Join-Path $binRoot "SpiritCityRuntimePatch.exe"
-    }
-    @{
-        Project = "tools\SpiritSyncInstaller\SpiritSyncInstaller.csproj"
-        Output = "installer"
-        CopyTo = Join-Path $stageRoot "SpiritSyncInstaller.exe"
-    }
-    @{
-        Project = "tools\SpiritSyncUninstaller\SpiritSyncUninstaller.csproj"
-        Output = "uninstaller"
-        CopyTo = Join-Path $stageRoot "SpiritSyncUninstaller.exe"
-    }
-)
-
-foreach ($project in $projects) {
-    $outputPath = Join-Path $publishRoot $project.Output
-    Reset-Directory -Path $outputPath -AllowedParent $publishRoot
-
-    dotnet publish (Join-Path $repoRoot $project.Project) `
-        -c Release `
-        -r win-x64 `
-        --self-contained true `
-        -p:PublishSingleFile=true `
-        -o $outputPath
-
-    $exe = Get-ChildItem -LiteralPath $outputPath -Filter *.exe | Select-Object -First 1
-    if (-not $exe) {
-        throw "No executable produced for $($project.Project)"
-    }
-
-    Copy-Item -LiteralPath $exe.FullName -Destination $project.CopyTo -Force
-}
-
-Copy-Item -LiteralPath (Join-Path $repoRoot "README.md") -Destination $stageRoot -Force
-Copy-Item -LiteralPath (Join-Path $repoRoot ".env.example") -Destination $stageRoot -Force
-Copy-Item -LiteralPath (Join-Path $repoRoot "spirit-sync.env.example") -Destination $stageRoot -Force
-Copy-Item -LiteralPath (Join-Path $repoRoot "package.json") -Destination $stageRoot -Force
-Copy-Item -LiteralPath (Join-Path $repoRoot "package-lock.json") -Destination $stageRoot -Force
-Copy-Item -LiteralPath (Join-Path $repoRoot "tsconfig.json") -Destination $stageRoot -Force
-
-Copy-Directory -Source (Join-Path $repoRoot "dist") -Destination (Join-Path $stageRoot "dist") -AllowedParent $stageRoot
-Copy-Directory -Source (Join-Path $repoRoot "public") -Destination (Join-Path $stageRoot "public") -AllowedParent $stageRoot
-Copy-Directory -Source (Join-Path $repoRoot "scripts") -Destination (Join-Path $stageRoot "scripts") -AllowedParent $stageRoot
-Copy-Directory -Source (Join-Path $repoRoot "src") -Destination (Join-Path $stageRoot "src") -AllowedParent $stageRoot
-$stageToolsRoot = Join-Path $stageRoot "tools"
-New-Item -ItemType Directory -Path $stageToolsRoot -Force | Out-Null
-$toolProjects = @(
-    "SpiritCityAssetProbe",
-    "SpiritCityRuntimePatch",
-    "SpiritSyncInstaller",
-    "SpiritSyncLauncher",
-    "SpiritSyncUninstaller"
-)
-
-foreach ($toolProject in $toolProjects) {
-    $sourceTool = Join-Path (Join-Path $repoRoot "tools") $toolProject
-    $targetTool = Join-Path $stageToolsRoot $toolProject
-    New-Item -ItemType Directory -Path $targetTool -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $sourceTool "Program.cs") -Destination $targetTool -Force
-    Copy-Item -LiteralPath (Join-Path $sourceTool "$toolProject.csproj") -Destination $targetTool -Force
-}
-
-Push-Location $stageRoot
-try {
-    npm install --omit=dev
-}
-finally {
-    Pop-Location
-}
-
-if (Test-Path -LiteralPath $zipPath) {
-    Assert-ChildPath -Parent $artifactsRoot -Child $zipPath
-    Remove-Item -LiteralPath $zipPath -Force
-}
-
-Get-ChildItem -LiteralPath $stageRoot | Compress-Archive -DestinationPath $zipPath -Force
-Write-Host "Built $zipPath"

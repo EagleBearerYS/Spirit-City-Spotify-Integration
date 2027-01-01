@@ -1,0 +1,18 @@
+name: Feature request
+description: Suggest an improvement to Spirit Sync.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe what gets in your way, including which music view or control you use.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: How would you like it to work?
+      description: A short example helps. Keep account and playlist details private.
+    validations:
+      required: true

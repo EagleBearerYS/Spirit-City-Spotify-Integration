@@ -4,24 +4,28 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Spirit Sync - Spotify Integration for Spirit City: Lofi Sessions</title>
-    <link rel="stylesheet" href="/styles.css?v=20260609-safe-devices3" />
+    <link rel="icon" href="/spirit-sync.svg" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/logout.css" />
   </head>
   <body>
     <main class="shell">
       <section class="player-panel">
         <div class="identity">
+          <a class="button-link" href="/spirit-sync">Back to player</a>
           <span class="eyebrow">Spirit Sync</span>
-          <h1>Spotify</h1>
+          <h1>Player settings</h1>
           <p id="connectionStatus">Checking connection...</p>
         </div>
 
-        <div class="now-playing">
+        <a class="now-playing" id="settingsTrack">
           <img id="albumArt" alt="" />
           <div>
             <p id="trackTitle">Nothing playing</p>
             <p id="trackArtist">Connect Spotify to begin</p>
           </div>
-        </div>
+          <img class="spotify-logo" src="/spotify-logo-white.svg" alt="Spotify" />
+        </a>
 
         <div class="device-controls">
           <p class="device-label">Device</p>
@@ -61,10 +65,11 @@
           </select>
           <button id="loginButton" type="button">Log in</button>
           <button id="logoutButton" type="button">Log out</button>
+          <a class="button-link" href="/native-export">Manage Music → Custom</a>
         </div>
       </section>
     </main>
 
-    <script src="/player.js?v=20260609-safe-devices3" type="module"></script>
+    <script src="/player.js" type="module"></script>
   </body>
 </html>

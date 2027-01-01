@@ -17,6 +17,8 @@ export type AppConfig = {
   spotifyPlaybackMode: SpotifyPlaybackMode;
   redirectUri: string;
   tokenStorePath: string;
+  nativeExportPath: string;
+  clientSetupPath?: string;
   scopes: string[];
   loadedEnvFiles: string[];
 };
@@ -28,18 +30,25 @@ const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_SPOTIFY_DEVICE_NAME = "Spirit Sync";
 const DEFAULT_SPOTIFY_PLAYBACK_MODE: SpotifyPlaybackMode = "remote";
 
-const scopes = [
-  "streaming",
-  "user-read-email",
-  "user-read-private",
+const connectScopes = [
   "user-read-playback-state",
   "user-modify-playback-state",
-  "user-read-currently-playing",
+  // Reading the playlist/album to mirror natively, and Liked Songs as the fallback source.
+  "playlist-read-private",
+  "playlist-read-collaborative",
+  "user-library-read",
 ];
 
+// Ordinary Connect control only needs playback state, control and library reads.
+// Ask for SDK permissions only when the user has enabled that device.
+export function playbackScopes(mode: SpotifyPlaybackMode) {
+  return mode === "remote" ? [...connectScopes] :
+    [...connectScopes, "streaming", "user-read-email", "user-read-private"];
+}
+
 export function loadConfig(): AppConfig {
-  const port = Number.parseInt(process.env.PORT ?? `${DEFAULT_PORT}`, 10);
-  const host = process.env.HOST ?? DEFAULT_HOST;
+  const port = Number(process.env.PORT ?? DEFAULT_PORT);
+  const host = DEFAULT_HOST;
   const clientId = firstDefined(
     process.env.SPOTIFY_CLIENT_ID,
     process.env.ClientID,
@@ -73,15 +82,18 @@ export function loadConfig(): AppConfig {
     process.cwd(),
     process.env.TOKEN_STORE_PATH?.trim() || ".spotify-tokens.json",
   );
+  const nativeExportPath = path.resolve(
+    process.cwd(),
+    process.env.SPIRIT_SYNC_NATIVE_EXPORT_PATH?.trim() ||
+      path.join(path.dirname(tokenStorePath), ".spirit-sync-native-export.json"),
+  );
 
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error("PORT must be a valid TCP port between 1 and 65535.");
   }
 
-  if (redirectUri.includes("localhost")) {
-    throw new Error(
-      "SPOTIFY_REDIRECT_URI must use 127.0.0.1 or [::1], not localhost.",
-    );
+  if (redirectUri !== `http://127.0.0.1:${port}/auth/callback`) {
+    throw new Error("SPOTIFY_REDIRECT_URI must use the configured port on http://127.0.0.1 and /auth/callback.");
   }
 
   return {
@@ -94,9 +106,22 @@ export function loadConfig(): AppConfig {
     spotifyPlaybackMode,
     redirectUri,
     tokenStorePath,
-    scopes,
+    nativeExportPath,
+    clientSetupPath: installedSettingsPath(),
+    scopes: playbackScopes(spotifyPlaybackMode),
     loadedEnvFiles,
   };
+}
+
+function installedSettingsPath(): string | undefined {
+  const game = process.env.SPIRIT_CITY_INSTALL_DIR?.trim();
+  const settings = process.env.SPIRIT_SYNC_ENV_PATH?.trim();
+  if (!game || !settings || !path.isAbsolute(game)) return;
+  const file = path.resolve(game, "spirit-sync.env");
+  try {
+    if (path.relative(file, settings) || path.relative(path.join(game, "SpiritSync"), process.cwd())) return;
+    if (fs.lstatSync(file).isFile() && fs.statSync(file).size < 64 * 1024) return file;
+  } catch { /* Use the manual setup instructions for missing or unreadable settings. */ }
 }
 
 function loadEnvFiles(): void {

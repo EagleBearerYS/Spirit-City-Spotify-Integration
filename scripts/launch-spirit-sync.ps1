@@ -1,76 +1,48 @@
+# Run the same launcher as Steam. -SkipGame starts only the loopback bridge for development.
 param(
     [string] $GameRoot = "C:\Program Files (x86)\Steam\steamapps\common\Spirit City Lofi Sessions",
-    [string] $BridgeRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path,
-    [int] $CefDebugPort = 0,
+    [string] $BridgeRoot,
+    [ValidateRange(0, 65535)] [int] $CefDebugPort = 0,
     [switch] $SkipGame
 )
 
-$ErrorActionPreference = "Stop"
-
-$gameExe = Join-Path $GameRoot "SpiritCity\Binaries\Win64\SpiritCity-Win64-Shipping.exe"
-$rootLauncher = Join-Path $GameRoot "SpiritCity.exe"
-$legacyEnv = Join-Path $GameRoot "spirit-sync.env"
-
-if (-not (Test-Path -LiteralPath $GameRoot)) {
-    throw "Spirit City install was not found: $GameRoot"
+$ErrorActionPreference = 'Stop'
+$GameRoot = [IO.Path]::GetFullPath($GameRoot)
+if (-not $BridgeRoot) {
+    $BridgeRoot = if ($SkipGame) { Join-Path $PSScriptRoot '..' } else { Join-Path $GameRoot 'SpiritSync' }
 }
+$BridgeRoot = (Get-Item -LiteralPath $BridgeRoot).FullName
+$info = [Diagnostics.ProcessStartInfo]::new()
+$info.WorkingDirectory = $BridgeRoot
+$info.UseShellExecute = $false
+$info.CreateNoWindow = $true
+$info.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
 
-if (-not (Test-Path -LiteralPath $gameExe)) {
-    throw "Spirit City shipping executable was not found: $gameExe"
-}
-
-if (-not (Test-Path -LiteralPath $legacyEnv)) {
-    Write-Host "No spirit-sync.env found at $legacyEnv"
-    Write-Host "Create one from spirit-sync.env.example or use .env in the bridge folder."
-}
-
-$npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
-if (-not $npm) {
-    $npm = Get-Command npm -ErrorAction SilentlyContinue
-}
-
-if (-not $npm) {
-    throw "npm was not found on PATH. Install Node.js 20 or newer first."
-}
-
-$distServer = Join-Path $BridgeRoot "dist\server.js"
-if (-not (Test-Path -LiteralPath $distServer)) {
-    Write-Host "Building bridge..."
-    Push-Location $BridgeRoot
-    try {
-        & $npm.Source run build
+if ($SkipGame) {
+    $info.FileName = Join-Path $BridgeRoot 'node.exe'
+    if (-not [IO.File]::Exists($info.FileName)) {
+        $info.FileName = (Get-Command 'node.exe' -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     }
-    finally {
-        Pop-Location
-    }
+    $server = Join-Path $BridgeRoot 'dist\server.js'
+    if (-not [IO.File]::Exists($server)) { throw 'Run npm run build in the project folder first.' }
+    $info.Arguments = '"' + $server + '"'
+    $info.EnvironmentVariables.Remove('SPIRIT_SYNC_OWNER_PID')
+    $info.EnvironmentVariables['SPIRIT_CITY_INSTALL_DIR'] = $GameRoot
+    $info.EnvironmentVariables['SPIRIT_SYNC_ENV_PATH'] = Join-Path $GameRoot 'spirit-sync.env'
+    $info.EnvironmentVariables['TOKEN_STORE_PATH'] = Join-Path $BridgeRoot '.spotify-tokens.json'
+    $info.EnvironmentVariables['SPIRIT_SYNC_NATIVE_EXPORT_PATH'] = Join-Path $BridgeRoot '.spirit-sync-native-export.json'
+    $bridge = [Diagnostics.Process]::Start($info)
+    Write-Host "Started the standalone Spirit Sync bridge (PID $($bridge.Id))."
+    return
 }
 
-$bridgeStartInfo = [System.Diagnostics.ProcessStartInfo]::new()
-$bridgeStartInfo.FileName = $npm.Source
-$bridgeStartInfo.Arguments = "run start"
-$bridgeStartInfo.WorkingDirectory = $BridgeRoot
-$bridgeStartInfo.UseShellExecute = $false
-$bridgeStartInfo.CreateNoWindow = $true
-$bridgeStartInfo.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
-$bridgeStartInfo.EnvironmentVariables["SPIRIT_CITY_INSTALL_DIR"] = $GameRoot
-
-$bridgeProcess = [System.Diagnostics.Process]::Start($bridgeStartInfo)
-
-Write-Host "Started Spotify bridge process $($bridgeProcess.Id)."
-Write-Host "Bridge URL: http://127.0.0.1:8012/spirit-sync"
-
-if (-not $SkipGame) {
-    if ($CefDebugPort -gt 0) {
-        Start-Process `
-            -FilePath $gameExe `
-            -ArgumentList @("SpiritCity", "cefdebug=$CefDebugPort") `
-            -WorkingDirectory $GameRoot
-        Write-Host "Started Spirit City with CEF debugging on http://127.0.0.1:$CefDebugPort"
-    }
-    else {
-        $gameToLaunch = if (Test-Path -LiteralPath $rootLauncher) { $rootLauncher } else { $gameExe }
-        Start-Process -FilePath $gameToLaunch -WorkingDirectory $GameRoot
-    }
-
-    Write-Host "Started Spirit City."
+$info.FileName = Join-Path $BridgeRoot 'SpiritCity.exe'
+if (-not [IO.File]::Exists($info.FileName)) { throw 'Install Spirit Sync first or pass -SkipGame for a standalone bridge.' }
+if (-not [IO.File]::Exists((Join-Path $GameRoot 'SpiritCity\Binaries\Win64\SpiritCity-Win64-Shipping.exe'))) {
+    throw "Spirit City was not found under $GameRoot."
 }
+$info.Arguments = '"--spirit-sync-game-root=' + $GameRoot.TrimEnd('\') +
+    '" "--spirit-sync-bridge-root=' + $BridgeRoot.TrimEnd('\') + '"'
+if ($CefDebugPort) { $info.Arguments += " --spirit-sync-cef-port=$CefDebugPort" }
+$launcher = [Diagnostics.Process]::Start($info)
+Write-Host "Started Spirit Sync (PID $($launcher.Id))."

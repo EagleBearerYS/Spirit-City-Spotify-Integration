@@ -1,13 +1,19 @@
 {
   "name": "spirit-sync-spotify-integration",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Spirit Sync - Spotify Integration for Spirit City: Lofi Sessions.",
   "scripts": {
     "build": "tsc",
     "dev": "tsx watch src/server.ts",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "test:native": "dotnet run --project tests/SpiritSync.Tests -c Release",
+    "test:installer": "dotnet run --project tests/InstallerPrompts -c Release",
+    "test:setup": "dotnet run --project tests/Setup.Tests -c Release",
+    "test:all": "npm test && npm run test:native && npm run test:installer && npm run test:setup",
+    "test:package": "node tests/package-smoke.mjs"
   },
   "keywords": [
     "spirit-city",

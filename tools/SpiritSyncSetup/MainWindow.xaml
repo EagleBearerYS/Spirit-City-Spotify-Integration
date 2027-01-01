@@ -1,0 +1,124 @@
+<Window x:Class="SpiritSyncSetup.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Spirit Sync Setup" Icon="SpiritSync.ico" Width="566" MinWidth="500"
+        SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
+        Background="#11221F" Foreground="#F0F8F4" FontFamily="Segoe UI" FontSize="14"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" Language="en-US">
+    <Window.Resources>
+        <SolidColorBrush x:Key="Muted" Color="#B5CAC3"/>
+        <SolidColorBrush x:Key="Mint" Color="#99EBCB"/>
+        <Style TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#2C4640"/>
+            <Setter Property="Foreground" Value="#EDF8F4"/>
+            <Setter Property="Padding" Value="17,10"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="8"
+                                BorderBrush="Transparent" BorderThickness="2" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="#EFFFF8"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="#8CBAA9"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.72"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Link" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource Mint}"/>
+            <Setter Property="Padding" Value="5,4"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+    </Window.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel>
+            <StackPanel Margin="30,26,30,0">
+                <DockPanel VerticalAlignment="Center" LastChildFill="False">
+                    <Viewbox Width="42" Height="42" Margin="-2,0,10,0">
+                        <Canvas Width="64" Height="64">
+                            <Path Data="M13 31c0-13 8-22 19-22s19 9 19 22v22c0 2-2 3-4 2l-7-4-7 5a2 2 0 0 1-2 0l-7-5-7 4c-2 1-4 0-4-2Z" Fill="{StaticResource Mint}"/>
+                            <Path Data="M9 33C9 18 18 5 32 5s23 13 23 28" Stroke="{StaticResource Mint}" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            <Rectangle Canvas.Left="2" Canvas.Top="26" Width="16" Height="23" RadiusX="8" RadiusY="8" Fill="#EBF7F1" Stroke="#152820" StrokeThickness="3"/>
+                            <Rectangle Canvas.Left="46" Canvas.Top="26" Width="16" Height="23" RadiusX="8" RadiusY="8" Fill="#EBF7F1" Stroke="#152820" StrokeThickness="3"/>
+                            <Path Data="M24 29v4m16-4v4" Stroke="#15352C" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            <Path Data="M29 38q3 3 6 0" Stroke="#15352C" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                        </Canvas>
+                    </Viewbox>
+                    <StackPanel>
+                        <TextBlock Text="Spirit Sync" FontSize="19" FontWeight="SemiBold"/>
+                        <TextBlock Text="Spotify for Spirit City: Lofi Sessions" Foreground="{StaticResource Muted}" FontSize="13"/>
+                    </StackPanel>
+                    <TextBlock x:Name="VersionLabel" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+                </DockPanel>
+                <TextBlock x:Name="Heading" Text="Finding Spirit City…" FontSize="27" FontWeight="SemiBold" Margin="0,26,0,6"/>
+                <TextBlock x:Name="Summary" Foreground="{StaticResource Muted}" LineHeight="21"
+                           Text="Checking your Steam libraries for the game folder."/>
+                <Border x:Name="Location" Background="#1C332E" CornerRadius="11" Margin="0,20,0,0" Padding="16,14" Visibility="Collapsed">
+                    <DockPanel>
+                        <Button x:Name="Browse" DockPanel.Dock="Right" Content="Browse…" Padding="11,6" VerticalAlignment="Center"
+                                Margin="14,0,0,0" Click="Browse_Click" AutomationProperties.Name="Browse for SpiritCity.exe"/>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="LocationLabel" Text="Game folder" FontWeight="SemiBold" FontSize="13"/>
+                            <TextBlock x:Name="GamePath" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0"
+                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <StackPanel x:Name="Options" Visibility="Collapsed">
+                    <CheckBox x:Name="Sidecar" Foreground="{StaticResource Muted}" VerticalContentAlignment="Center"
+                              Checked="ModeChanged" Unchecked="ModeChanged" Margin="0,16,0,0" FontSize="13"
+                              Content="Use a Steam launch option instead of replacing the launcher"/>
+                    <TextBlock x:Name="ModeHint" Visibility="Collapsed" Foreground="{StaticResource Muted}"
+                               FontSize="13" Margin="20,6,0,0" Text="Keeps SpiritCity.exe in place. Setup gives you a line to paste into Steam."/>
+                </StackPanel>
+                <Border x:Name="Notice" Visibility="Collapsed" Background="#342F24" Padding="14,12" CornerRadius="9" Margin="0,14,0,0">
+                    <TextBlock x:Name="Note" FontSize="13" Foreground="#FFE4B5" LineHeight="19"/>
+                </Border>
+                <Button x:Name="Copy" HorizontalAlignment="Left" Content="Copy launch option" Visibility="Collapsed"
+                        Margin="0,14,0,0" Click="Copy_Click"/>
+                <ProgressBar x:Name="Progress" IsIndeterminate="True" Height="3" Margin="0,18,0,6" BorderThickness="0"
+                             Background="#2D4941" Foreground="{StaticResource Mint}"/>
+                <DockPanel x:Name="Actions" LastChildFill="False" Margin="0,24,0,24" Visibility="Collapsed">
+                    <Button x:Name="Primary" DockPanel.Dock="Right" Background="{StaticResource Mint}" Foreground="#102920"
+                            Click="Primary_Click" MinWidth="100" Margin="8,0,0,0"/>
+                    <Button x:Name="Secondary" DockPanel.Dock="Right" Content="Cancel" Click="Secondary_Click"/>
+                    <Button x:Name="Remove" Style="{StaticResource Link}" Content="Uninstall" VerticalAlignment="Center"
+                            Foreground="#FFBCB0" Click="Remove_Click" Visibility="Collapsed" Margin="-5,0,6,0"/>
+                    <Button x:Name="Disable" Style="{StaticResource Link}" Content="Disable" VerticalAlignment="Center"
+                            Click="Disable_Click" Visibility="Collapsed"/>
+                </DockPanel>
+            </StackPanel>
+            <Border Background="#0D1B18" Padding="24,12">
+                <StackPanel>
+                    <DockPanel LastChildFill="False">
+                        <Button Content="Setup guide" Style="{StaticResource Link}" Click="Guide_Click"/>
+                        <Button Content="Report a bug" Style="{StaticResource Link}" Click="Bugs_Click" Margin="8,0,0,0"/>
+                        <Button x:Name="Update" Content="Check for updates" Style="{StaticResource Link}" DockPanel.Dock="Right"
+                                Click="Update_Click" ToolTip="Check the latest stable release on GitHub"/>
+                    </DockPanel>
+                    <TextBlock x:Name="UpdateNote" FontSize="13" Foreground="{StaticResource Muted}" Margin="6,6,6,2"
+                               Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

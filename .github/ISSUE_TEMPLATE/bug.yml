@@ -1,0 +1,54 @@
+name: Bug report
+description: Tell us what went wrong with setup, the music player or Spotify Connect.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report will be public.** Keep tokens, client IDs, secrets, account names, callback URLs and private playlists out of it. Never attach your game folder, settings files, saves or a complete log.
+        For a security issue, [report it privately](https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/security/advisories/new).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - Install, update or uninstall
+        - Game launch or Steam update
+        - Spotify sign-in
+        - Music → Custom or bottom bar
+        - External player, search or playlists
+        - Device switching, playback or volume
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Spirit Sync version
+      description: Look in setup or the player menu. Use the ZIP version for older releases.
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Game build and Windows version
+      description: Include whether Steam recently updated the game or verified its files, if known.
+      placeholder: "Spirit City 2.4.1, Windows 11, standard install"
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce it?
+      description: Include steps, what you expected and what actually happened. For playback issues, include the device type and whether music was playing or paused.
+      placeholder: |
+        1. Open…
+        2. Select…
+        I expected…
+        Instead…
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Optional details
+      description: A short redacted error message or cropped screenshot can help. For large playlists include the approximate track count.

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Music → Custom · Spirit Sync</title>
+    <link rel="icon" href="/spirit-sync.svg" />
+    <link rel="stylesheet" href="/music.css" />
+    <link rel="stylesheet" href="/export.css" />
+  </head>
+  <body class="preferences">
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="i-heart" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 21C10 19 1.5 13.5 1.5 8a5.6 5.6 0 0 1 10.5-2.6A5.6 5.6 0 0 1 22.5 8C22.5 13.5 14 19 12 21Z"/></symbol>
+      <symbol id="i-album" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/><path d="M6 12a6 6 0 0 1 6-6m6 6a6 6 0 0 1-6 6"/></symbol>
+      <symbol id="i-playlist" viewBox="0 0 24 24"><path d="M3 5h17M3 10h9M3 15h5M17 18V10l4-1"/><ellipse cx="14" cy="18" rx="3" ry="2.5"/></symbol>
+    </svg>
+    <main>
+      <header>
+        <img src="/spirit-sync.svg" width="30" height="30" alt="Spirit Sync" />
+        <h1>Music → Custom</h1>
+        <a id="spotifyAttribution" class="spotify-attribution" aria-label="Open Spotify">
+          <picture>
+            <source media="(max-width: 529px)" srcset="/spotify-icon-white.svg" />
+            <img src="/spotify-logo-white.svg" alt="Spotify" />
+          </picture>
+        </a>
+        <a class="filter" id="backToPlayer" href="/spirit-sync">Back to player</a>
+      </header>
+      <div id="loading" role="status">
+        <p id="loadingMessage" class="loading">Loading your Spotify library</p>
+        <button type="button" id="retry" class="primary" hidden>Try again</button>
+        <a class="primary" id="exportLogin" href="/spirit-sync" hidden>Connect Spotify</a>
+      </div>
+      <form id="exportForm" hidden>
+        <fieldset id="controls" aria-label="Custom library">
+          <div class="modes" role="group" aria-label="Music selection">
+            <button id="automatic" class="filter" type="button">Automatic</button>
+            <button id="manual" class="filter" type="button">Choose music</button>
+            <button type="button" id="selected" aria-pressed="false" class="filter" hidden>Selected</button>
+          </div>
+          <section id="recommendations" class="scroller">
+            <h2>Keep Custom up to date</h2>
+            <p>Spirit Sync picks up your current music, Liked Songs and recent playlists when the game starts. Refresh here to update them while you play.</p>
+            <p id="summary"></p>
+          </section>
+          <section id="picker" hidden>
+            <div class="settings">
+              <input type="search" id="filter" placeholder="Filter music" aria-label="Find playlists or albums" autocomplete="off" />
+              <label>Songs per list
+                <input type="number" id="limit" min="2" max="5000" step="1" inputmode="numeric" required />
+              </label>
+              <button type="button" id="folderHelp" aria-label="How Custom folders work" title="How Custom folders work"
+                      aria-expanded="false" aria-controls="folderGuide">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"/><path class="info-mark" d="M12 11v5M12 7.5v.2"/>
+                  <path class="close-mark" d="m9 9 6 6m-6 0 6-6"/>
+                </svg>
+              </button>
+            </div>
+            <div id="folderGuide" class="scroller" role="region" aria-label="How Custom folders work" tabindex="0" hidden>
+              <p>Each Custom tile holds up to 100 songs. Longer lists appear in numbered folders and stay under one pin here.</p>
+              <p>Up to 32 pins · 5,000 songs · 81 folders</p>
+            </div>
+            <div id="exportOptions" class="scroller" role="group" aria-label="Playlists and pinned albums">
+              <button type="button" id="moreOptions" class="filter" hidden>Load more playlists</button>
+              <p id="noOptions" class="empty" hidden>No matching playlists or albums.</p>
+            </div>
+          </section>
+          <footer>
+            <p id="exportStatus" role="status" aria-live="polite"></p>
+            <button id="fitLimit" type="button" class="filter" hidden></button>
+            <button id="saveExportButton" class="primary" type="submit">Refresh now</button>
+          </footer>
+        </fieldset>
+      </form>
+    </main>
+    <div id="notice" role="status" aria-live="polite" hidden></div>
+    <script type="module" src="/export.js"></script>
+  </body>
+</html>

@@ -1,3 +1,7 @@
+import { api } from "./music-ui.js";
+import { linkToSpotify } from "./spotify-links.js";
+import { openLogout } from "./logout.js";
+
 let player = null;
 let deviceId = null;
 let connected = false;
@@ -5,16 +9,16 @@ let spotifyAuthenticated = false;
 let pollTimer = null;
 let sdkDeviceUnavailable = false;
 let deviceUnavailableMessage = "";
-let selectedDeviceId = localStorage.getItem("spirit-sync.selectedDeviceId") || "";
+let selectedDeviceId = "";
+let selectedDeviceOffline = false;
 let availableDevices = [];
 let bridgeConfig = {
   hasClientId: false,
   spotifyDeviceName: "Spirit Sync",
   spotifyPlaybackMode: "remote",
 };
-const isInGameMode = document.body.classList.contains("ingame");
 const SPOTIFY_SDK_URL = "https://sdk.scdn.co/spotify-player.js";
-const SDK_LOAD_TIMEOUT_MS = isInGameMode ? 8000 : 5000;
+const SDK_LOAD_TIMEOUT_MS = 5000;
 
 const elements = {
   albumArt: document.querySelector("#albumArt"),
@@ -47,13 +51,10 @@ elements.loginButton.addEventListener("click", () => {
   window.location.href = "/login";
 });
 
-elements.logoutButton.addEventListener("click", async () => {
-  await localPost("/logout");
-  window.location.reload();
-});
+elements.logoutButton.addEventListener("click", openLogout);
 
 elements.refreshDevicesButton.addEventListener("click", () =>
-  loadSpotifyDevices(),
+  loadSpotifyDevices({ refresh: true }),
 );
 
 elements.previousButton.addEventListener("click", () =>
@@ -86,9 +87,10 @@ async function initializePlayer() {
     return;
   }
 
-  const token = await getAccessToken();
-
-  if (!token) {
+  const authorized = isRemoteControlMode()
+    ? await api("/api/status").then(status => status.authorizationReady).catch(() => false)
+    : Boolean(await getAccessToken());
+  if (!authorized) {
     setDisconnected();
     return;
   }
@@ -162,10 +164,10 @@ async function startSpotifySdkPlayer() {
     deviceUnavailableMessage = "";
     syncPlaybackControls();
     elements.connectionStatus.textContent = `${playerName} device ready.`;
-    await transferToSdkDevice(false);
-    await loadSpotifyDevices({ reportErrors: false });
+    // Opening settings should never transfer or pause an active Spotify session.
+    await loadSpotifyDevices({ reportErrors: false, refresh: true });
     await refreshCurrentState();
-    startPolling(isInGameMode ? 3000 : 5000);
+    startPolling(5000);
   });
 
   player.addListener("not_ready", () => {
@@ -280,7 +282,7 @@ async function startRemoteControl(message) {
     elements.connectionStatus.textContent = message;
   }
 
-  startPolling(isInGameMode ? 3000 : 5000);
+  startPolling(5000);
 }
 
 function setDeviceUnavailable(message) {
@@ -301,34 +303,6 @@ function setDeviceUnavailable(message) {
     albumArt: "",
     isPlaying: false,
   });
-}
-
-async function transferToSdkDevice(play) {
-  if (!deviceId) {
-    return false;
-  }
-
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const transferred = await localPost(
-      "/api/player/transfer",
-      {
-        deviceId,
-        play,
-      },
-      {
-        refresh: false,
-        reportErrors: attempt === 2,
-      },
-    );
-
-    if (transferred) {
-      return true;
-    }
-
-    await delay(500);
-  }
-
-  return false;
 }
 
 function getSpotifyDeviceName() {
@@ -394,12 +368,6 @@ function normalizeDeviceName(name) {
   return `${name ?? ""}`.trim().toLocaleLowerCase();
 }
 
-function delay(ms) {
-  return new Promise((resolve) => {
-    window.setTimeout(resolve, ms);
-  });
-}
-
 async function refreshPlayback() {
   const response = await fetch("/api/status");
 
@@ -460,7 +428,7 @@ async function getAccessToken() {
 }
 
 async function loadSpotifyDevices(options = {}) {
-  const response = await fetch("/api/player/devices", {
+  const response = await fetch("/api/player/devices" + (options.refresh ? "?refresh=1" : ""), {
     cache: "no-store",
   });
 
@@ -474,6 +442,7 @@ async function loadSpotifyDevices(options = {}) {
   }
 
   const payload = await response.json();
+  selectedDeviceId = payload.selectedId || "";
   availableDevices = Array.isArray(payload.devices) ? payload.devices : [];
   renderDeviceOptions(availableDevices);
 }
@@ -489,16 +458,15 @@ function renderDeviceOptions(devices) {
       type: "Web Playback",
     });
   }
-  const selectedStillExists =
-    selectedDeviceId &&
-    usableDevices.some((device) => device.id === selectedDeviceId);
-
-  if (selectedDeviceId && !selectedStillExists) {
-    selectedDeviceId = "";
-    localStorage.removeItem("spirit-sync.selectedDeviceId");
-  }
+  selectedDeviceOffline = Boolean(selectedDeviceId &&
+    !usableDevices.some((device) => device.id === selectedDeviceId && !device.is_restricted));
 
   elements.deviceOptions.replaceChildren();
+  if (selectedDeviceOffline) {
+    const unavailable = document.createElement("span");
+    unavailable.textContent = "Selected device offline. Choose a different device or Automatic.";
+    elements.deviceOptions.appendChild(unavailable);
+  }
   elements.deviceOptions.appendChild(
     createDeviceButton({
       id: "",
@@ -556,27 +524,27 @@ function getDeviceOptionLabel(device) {
     .join(" ");
 }
 
-function setSelectedDeviceId(nextDeviceId) {
-  selectedDeviceId = nextDeviceId;
-
-  if (selectedDeviceId) {
-    localStorage.setItem("spirit-sync.selectedDeviceId", selectedDeviceId);
-  } else {
-    localStorage.removeItem("spirit-sync.selectedDeviceId");
+async function setSelectedDeviceId(nextDeviceId) {
+  if (elements.deviceOptions.inert) return;
+  elements.deviceOptions.inert = true;
+  elements.refreshDevicesButton.disabled = true;
+  elements.connectionStatus.textContent = "Changing playback device…";
+  try {
+    const result = await api("/api/player/device", { body: { deviceId: nextDeviceId, transfer: true } });
+    selectedDeviceId = result.selectedId;
+    if (result.transferred)
+      availableDevices = availableDevices.map(d => ({ ...d, is_active: d.id === selectedDeviceId }));
+  } catch (error) {
+    elements.connectionStatus.textContent = error.message;
+    return;
+  } finally {
+    elements.deviceOptions.inert = false;
+    elements.refreshDevicesButton.disabled = false;
   }
 
-  for (const button of elements.deviceOptions.querySelectorAll(".device-option")) {
-    const isSelected = button.dataset.deviceId === selectedDeviceId;
-    button.classList.toggle("is-selected", isSelected);
-    button.setAttribute("aria-pressed", `${isSelected}`);
-  }
+  renderDeviceOptions(availableDevices);
 
-  syncPlaybackControls();
-  updateDeviceStatusText();
-
-  if (selectedDeviceId) {
-    void refreshCurrentState();
-  }
+  void refreshCurrentState();
 }
 
 function getAutoDeviceLabel() {
@@ -585,7 +553,7 @@ function getAutoDeviceLabel() {
   }
 
   if (isRemoteControlMode()) {
-    return "Auto (PC Spotify)";
+    return "Automatic (Spotify Connect)";
   }
 
   return "Auto";
@@ -649,21 +617,15 @@ async function localPost(url, body = {}, options = {}) {
     return false;
   }
 
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(requestBody),
-  });
-
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({}));
-    if (options.reportErrors !== false) {
-      elements.connectionStatus.textContent =
-        payload.error ?? `Request failed: ${response.status}`;
+  try {
+    await api(url, { body: requestBody });
+  } catch (error) {
+    if (error.status === 404 || error.status === 409) {
+      void loadSpotifyDevices({ refresh: true });
     }
-
+    if (options.reportErrors !== false) {
+      elements.connectionStatus.textContent = error.message;
+    }
     return false;
   }
 
@@ -743,7 +705,7 @@ function setPlaybackControlsEnabled(enabled) {
 
 function syncPlaybackControls() {
   setPlaybackControlsEnabled(
-    spotifyAuthenticated &&
+    spotifyAuthenticated && !selectedDeviceOffline &&
       Boolean(
         selectedDeviceId ||
           deviceId ||
@@ -819,6 +781,7 @@ function renderPlayback(playback) {
     title,
     artist,
     album,
+    uri: item.uri,
     albumArt: imageUrl,
     isPlaying: Boolean(playback.is_playing),
   });
@@ -862,6 +825,7 @@ function renderNowPlaying(playback) {
     title,
     artist,
     album,
+    uri: playback?.uri,
     albumArt: imageUrl,
     isPlaying,
   });
@@ -896,6 +860,7 @@ function renderSdkState(state) {
     title,
     artist,
     album,
+    uri: currentTrack.uri,
     albumArt: imageUrl,
     isPlaying: !state.paused,
   });
@@ -968,6 +933,9 @@ function renderDeviceWaiting() {
 }
 
 function publishNowPlaying(detail) {
+  linkToSpotify(document.getElementById("settingsTrack"), detail.uri || "spotify:liked",
+    detail.uri ? [detail.title, detail.artist].join(" · ") : "Liked Songs",
+    message => { elements.connectionStatus.textContent = message; });
   const payload = {
     ...detail,
     updatedAt: new Date().toISOString(),

@@ -6,7 +6,10 @@ This file is for automated contributors and future maintainers working on Spirit
 
 Spirit Sync is a Spotify integration for **Spirit City: Lofi Sessions** on Steam for Windows.
 
-The goal is not just to run a standalone browser Spotify controller. The integration must appear inside Spirit City's own **Music -> Web Music Player -> External** flow, and native bottom-bar integration should use Spirit City's **Music -> Custom** audio path when possible. In the current Steam build, external web players do not appear in the game's bottom native song bar; they play through the external web panel. Spirit City's own external YouTube entries behave the same way, so treat External as the reliable browser-control baseline and Custom audio as the native-player proxy path.
+Normal use should run through Spirit City's native **Music -> Custom** list and bottom bar.
+**Web Music Player -> External -> Spirit Sync** provides the live Spotify library, search,
+direct playback, sign-in and optional pins. An external page cannot populate the game's bottom
+bar. Keep the native Custom path operational without a playlist prompt or a required web visit.
 
 Use this product name in public files and releases:
 
@@ -29,9 +32,25 @@ Spirit Sync has four main layers:
 
 The TypeScript server lives in `src/` and builds to `dist/`.
 
-- `src/server.ts` defines the HTTP routes and local API.
+- `src/server.ts` owns the loopback listener and exit with the parent launcher.
+- `src/app.ts` composes the HTTP routes, authentication and local API.
+- `src/signIn.ts` manages short-lived PKCE attempts. A game sign-in returns a quiet result
+  page. A standalone browser sign-in returns to the live player. Clear pending attempts on
+  logout and serialize token writes so delayed responses cannot restore a previous session.
+- `src/music.ts` reads the live catalog. `src/playback.ts` serializes transport and device selection.
+  The independent volume queue waits for pending playback or transfers. A slow volume reply
+  must never hold up Pause. Ignore stale native retries after device and account changes.
+- `src/nativeSync.ts` coordinates native library plans, pins and the short-lived disk writer.
+- `src/nativeCache.ts` reassembles generated folders into logical collections. At launch, for
+  eligible large pins, validate Spotify access, first page, snapshot or Liked Songs account and
+  save dates, limit, time window and complete row digest before reusing the remaining pages.
+  A manual refresh bypasses this optimization. `src/coverArt.ts` bounds image reads and concurrency.
 - `src/spotify.ts` wraps Spotify Web API calls.
-- `src/tokenStore.ts` stores refresh/access tokens on disk.
+- `src/tokenStore.ts` keeps saved credentials in order with sign-out. For Windows installs,
+  `src/windowsSignIn.ts` uses the local runtime's anonymous pipes and current-user DPAPI.
+  A valid old grant is migrated on first read. Never fall back to saving plain tokens on failure.
+  A source-only server may use plain JSON. Explicit logout clears pins and uses `clear-library`
+  for verified generated content after pending operations settle. Never clear on lost connectivity.
 - `src/config.ts` loads `.env` and `spirit-sync.env`.
 - `src/pkce.ts` handles Spotify Authorization Code with PKCE.
 
@@ -45,13 +64,37 @@ GET  /spirit-sync
 GET  /ingame
 GET  /spotify
 GET  /spotify-ui
+GET  /native-export
 GET  /login
 GET  /auth/callback
+GET  /auth/result/:outcome
+GET  /player
+GET  /api/health
+POST /api/session/start
+POST /api/setup/client
+POST /api/open-login
+POST /api/open-dashboard
+POST /api/open-releases
+POST /api/open-spotify
+POST /logout
+GET  /api/music/home
+GET  /api/music/tracks
+GET  /api/music/search
+POST /api/music/refresh
+GET  /api/native-library
+POST /api/native-library/refresh
+POST /api/native-library/pin
 GET  /api/config
 GET  /api/status
 GET  /api/now-playing
 GET  /api/token
+GET  /api/native-export/selection
+GET  /api/native-export
+POST /api/native-export
+GET  /api/import-tracks
 GET  /api/player/devices
+POST /api/player/device
+POST /api/player/seek
 POST /api/player/transfer
 POST /api/player/play
 POST /api/player/pause
@@ -62,15 +105,28 @@ POST /api/player/repeat
 POST /api/player/volume
 ```
 
-`/api/token` exists for the browser/Web Playback SDK pages. Do not expose the bridge outside the local machine.
+`/api/token` exists only for Web Playback SDK modes. Default Connect mode denies the request.
+Do not expose the bridge outside the local machine.
 
 ### Browser Pages
 
 The static UI lives in `public/`.
 
-- `public/index.html` is the normal browser page and can use Spotify's Web Playback SDK.
-- `public/ingame.html` is served at `/spirit-sync` and is shaped for Spirit City's embedded CEF browser.
-- `public/player.js` contains the shared UI/control logic.
+- `public/ingame.html` at `/`, `/spirit-sync` and `/ingame` is the live player. `music.js` boots it.
+  `catalog.js` and `track-window.js` handle browsing, `transport.js` playback, `device-picker.js`
+  Spotify Connect, `volume.js` target-specific volume, `custom-pins.js` pins and `client-setup.js` first-run configuration.
+  `song-jump.js` supports Ctrl+G for lists over 200 songs. Resolve a requested position using
+  original Spotify offsets, including unavailable items. Only an explicit play starts music.
+  The device picker can open Spotify Desktop through its library deep link when the local
+  computer is missing. Keep discovery separate from transfer. Only a device selection can
+  move a phone session, and closing the picker cancels extra discovery requests.
+  Keep rows in place while the picker is open. Disable disappeared devices immediately.
+  An explicit device click checks the live source even if discovery listed the destination
+  as active. Transfer once with the source play state, preserving paused sessions.
+- `public/export.html` at `/native-export` manages optional native selections. From the player
+  it opens in a same-origin dialog so closing it preserves the current track, scroll position
+  and playlist. It never blocks launch.
+- `public/index.html` at `/player` and `public/player.js` remain available for browser and SDK diagnostics.
 
 Inside the game, playback defaults to `remote`: control Spotify Desktop or another existing Spotify Connect device through the local bridge and Spotify Web API. `SPOTIFY_PLAYBACK_MODE` / `SpotifyPlaybackMode` can still be set to `device` for the experimental Web Playback SDK device or `auto` to try that device before falling back to remote control. Do not rely on Spirit City's embedded CEF reliably becoming a Spotify playback device.
 
@@ -90,17 +146,45 @@ Then it copies the Spirit Sync launcher to:
 <Spirit City>\SpiritCity.exe
 ```
 
-Steam still launches `SpiritCity.exe`, but that executable now:
+A newer stock launcher restored by Steam goes to `SpiritCitySteamBackup.exe`. Preserve the
+initial backup. The optional `--no-exe-replace` install leaves the stock root launcher in place.
+Its Steam launch option invokes the sidecar with `--spirit-sync-steam %command%`.
 
-- starts the local Node bridge from `<Spirit City>\SpiritSync`;
-- passes `SPIRIT_CITY_INSTALL_DIR`, `SPIRIT_SYNC_ENV_PATH`, and `TOKEN_STORE_PATH`;
-- waits for the bridge to answer;
-- opens Spotify login when needed;
-- starts the original game via the backup launcher or shipping executable;
-- generates a silent multi-track Custom audio proxy under `<Spirit City>\SpiritSync\CustomAudio\Spotify\<artist>` (one real WAV plus hard links named `Spotify 01`..`Spotify NN`, so disk stays ~1x one WAV); the extra tracks let the native next/previous buttons map to Spotify (see "Native next/previous");
-- seeds Spirit City's Custom import save (`ImportFolderAddress`) to the newest generated proxy folder when it is safe to do so: the save is empty, already points inside the Spirit Sync-owned proxy area, is a leftover Spirit Sync folder (path contains "SpiritSync"), or points at a folder that no longer exists on disk. It backs up the save first and never overwrites a real user folder that still exists, so users with their own Custom music are left alone (they import the Spotify folder manually);
-- starts the runtime patcher;
-- watches CEF debug targets as a fallback and redirects external YouTube pages back to the configured in-game URL.
+The launcher starts a private Node bridge with explicit game, token, preference and owner paths.
+Only a loopback readiness check gates the game. Login, native refresh and device discovery run
+alongside the game. The launcher starts the shipping executable and binds the watcher to its PID.
+The optional CEF fallback handles the known Peaceful Piano entry. On 2.4.1, a Custom track can
+also reset an open Spirit Sync page to an empty YouTube home while the game remembers that tile
+as open. Recover only the same recently observed local player target after a matching native
+selection. Never redirect the initial homepage, searches, other videos or a different page.
+
+- Seed `ImportFolderAddress` once to the stable parent `SpiritSync\CustomAudio\Spotify`. Back up
+  the save and preserve existing personal folders. Never create a speculative save or overwrite an
+  unrecognized property. The game's Refresh Folders button picks up new subfolders during play.
+- `POST /api/session/start` uses the current account without waiting for a playlist choice.
+  Automatic uses an accessible active album or playlist, then the queue, then Liked Songs.
+  Include Liked Songs and up to three additional library playlists where available. Pins and the
+  manager persist sources beside the token store in `.spirit-sync-native-export.json`.
+- `sync-library` accepts metadata over stdin and writes only under its own `CustomAudio` folder.
+  The version 2 manifest covers all generated subfolders. Use 100 tracks per source by default,
+  at most 32 sources and 5,000 rows in total. Retain context positions and duplicate occurrences.
+  Never prefix names with a visible number and period. The game cuts the bar at the first period.
+  `NativeOrder` uses fixed-width zero-width characters for ordinal sorting. Enforce ordinal
+  comparison in .NET and PowerShell because linguistic comparisons can ignore these keys.
+  `NativeLabels` transliterates Arabic runs with local Windows ICU for unsupported native fonts.
+  Keep original metadata intact. `SPIRIT_SYNC_NATIVE_ARABIC=original` opts out.
+- Keep each physical folder at 100 rows or fewer. The game drops rows after 1,000 and loading
+  gets slower as tile size grows. Numbered parts have contiguous zero-based `partStart` fields
+  (0, 100, …), one shared source, name and sync key. Singles omit `partStart`. A 5,000-song
+  library needs at most 81 folders for 32 distinct sources. The writer returns separate counts
+  for logical `playlists` and physical `folders`. Lookup, duplicate offsets and queue tails use
+  the logical collection. Native controls and relative paths use the actual folder.
+- `NativeCover` verifies generated PNGs by hash. A modified picture or WAV must never be removed
+  as generated content. `LibraryEdit` journals small changes in `.spotify-edit` and uses manifest
+  replacement as its commit point. Recover before reading the live library.
+- Validate and stage a complete library, reuse immutable WAVs, and preserve the last good tree
+  if Spotify fails or files are unrecognized. Version 1 mirrors migrate from nested manifests.
+  Generic offline slots are a last resort for a first launch without usable real rows.
 
 If Spirit Sync fails, the launcher should fall back to starting the game without the integration.
 
@@ -117,7 +201,16 @@ In `watch` mode it also monitors:
 %LOCALAPPDATA%\SpiritCity\Saved\SaveGames\SCLS_MusicPlayer.sav
 ```
 
-When a normal built-in native music list is playing, it asks the local bridge to pause Spotify. If the active native playlist is the configured Spirit Sync Custom-audio proxy folder, the patcher does the inverse: native play resumes Spotify and native pause pauses Spotify. Play/pause both directions are verified working. Native next/previous/shuffle/repeat are intentionally not remapped: the save does not record them (see "Verified Native Save Behavior"), so they cannot be observed.
+`NativeSession` reads the active game's music save and importer log, then feeds `NativePlayback`.
+One controller handles row selection, pause/resume, volume, shuffle, loop and four-second
+enforcement. Built-in music pauses Spotify. Native and in-game commands share the bridge queue.
+An explicit live player command owns playback until a newer native transport action. A volume,
+shuffle or repeat edit alone must not override a live pause. Measure automatic advance from the
+logged WAV load, including under shuffle or repeat, independently of HTTP retries. A playing
+save after a pause can precede a new row by a few frames. Allow up to 300 ms for that row
+before resuming the previous song. Keep direct row, pause and mute handling responsive.
+If a new mute overlaps a resume or selection, send the mute first and continue processing
+Pause while the acknowledgement is pending. Do not apply a saved volume on startup.
 
 Play state is read from `SCLS_MusicPlayer.sav` by detecting the presence of the `IsPlaying` property name, because the game serializes that property only while playing and omits it when paused. Do not "simplify" this to read a boolean value byte expecting 0/1 when paused — the property is absent, not false, when paused.
 
@@ -127,14 +220,18 @@ The patcher is specific to the currently observed Steam build. If the game updat
 
 ### Installer And Uninstaller
 
-Release users should get root-level executables:
+The primary Windows download is `SpiritSyncSetup.exe`. Its WPF UI reuses the same scripts
+for installation, upgrades, repair, disabling and removal. It checks stable GitHub releases
+only on request. Preserve the explicit target requirement on unattended actions. Keep the
+payload isolated from credentials or scripts beside the EXE. The compatibility ZIP keeps
+both root-level executables.
 
 ```text
 SpiritSyncInstaller.exe
 SpiritSyncUninstaller.exe
 ```
 
-Those are thin .NET wrappers around:
+The ZIP uses thin .NET wrappers around the same scripts.
 
 ```text
 scripts/install-spirit-sync-launcher.ps1
@@ -153,16 +250,18 @@ It creates or preserves:
 <Spirit City>\spirit-sync.env
 ```
 
-The uninstaller restores `SpiritCity.exe` from `SpiritCityBackup.exe`. By default the EXE wrapper also removes the copied `SpiritSync` folder and `spirit-sync.env`; `--keep-files` restores the launcher while keeping those files.
+The uninstaller restores the most recent recognized stock launcher. In a dedicated double-click console it prompts to restore only, remove the integration or cancel. CLI calls remove managed files by default and preserve unrelated files. `--keep-files` only restores the launcher. The install inventory records settings ownership. Remove any sidecar launch option when uninstalling.
 
 ## Config And Credentials
 
 Never commit local credentials or token stores.
 
-Ignored local files include:
+Ignored local files include
 
 ```text
 .env
+spirit-sync.env
+spirit-sync.log
 .spotify-tokens.json
 artifacts/
 dist/
@@ -205,24 +304,26 @@ Client secret is accepted for compatibility, but PKCE means it is not required.
 For source development:
 
 ```powershell
-npm install
-npm run build
+npm ci --ignore-scripts
+npm run test:all
 dotnet build tools\SpiritSyncLauncher\SpiritSyncLauncher.csproj -c Release
 dotnet build tools\SpiritCityRuntimePatch\SpiritCityRuntimePatch.csproj -c Release
 dotnet build tools\SpiritSyncInstaller\SpiritSyncInstaller.csproj -c Release
 dotnet build tools\SpiritSyncUninstaller\SpiritSyncUninstaller.csproj -c Release
+dotnet build tools\SpiritSyncSetup\SpiritSyncSetup.csproj -c Release
 ```
 
 For a release package:
 
 ```powershell
-.\scripts\build-release-package.ps1 -Version 0.1.0
+.\scripts\build-release-package.ps1 -Version 0.3.0
 ```
 
 Expected output:
 
 ```text
-artifacts\SpiritSync-0.1.0-windows.zip
+artifacts\SpiritSyncSetup.exe
+artifacts\SpiritSync-0.3.0-windows.zip
 ```
 
 The zip must include:
@@ -232,6 +333,8 @@ SpiritSyncInstaller.exe
 SpiritSyncUninstaller.exe
 bin\SpiritCity.exe
 bin\SpiritCityRuntimePatch.exe
+bin\node.exe
+bin\NODE-LICENSE.txt
 README.md
 spirit-sync.env.example
 dist\
@@ -240,11 +343,14 @@ scripts\
 node_modules\
 ```
 
-Do not commit `artifacts/`; attach the zip to a GitHub release.
+The `-NoBundledNode` option creates only a separate `-no-node.zip` for Node.js 22+ on PATH.
+
+Do not commit `artifacts/`. Run `tests/setup.test.ps1 -Setup artifacts\SpiritSyncSetup.exe`
+and check both hashes before attaching the setup and ZIP to a release.
 
 ## Test Checklist
 
-Use this checklist before publishing a functional release:
+Use this checklist before publishing a functional release. Run `npm run test:all` first and run `tests/install.test.ps1` and `tests/launcher.test.ps1` with `-ReleaseRoot` against an extracted package in isolation. Include `-LargeLibrary` for uninstall, `node tests/library-stress.mjs <extracted-root> --full` for the writer and `python tests/ui-layout.py` for compact and large layouts. `python tests/browser-package.py <extracted-root>` exercises the real browser, local bridge and writer with simulated Spotify endpoints and desktop openers.
 
 1. Run `npm run build`.
 2. Build the launcher, patcher, installer, and uninstaller .NET projects.
@@ -255,8 +361,9 @@ Use this checklist before publishing a functional release:
 7. Verify the game root contains `SpiritSync`, `spirit-sync.env`, replacement `SpiritCity.exe`, and `SpiritCityBackup.exe`.
 8. Start the installed bridge or launch the game, then verify `http://127.0.0.1:8012/spirit-sync` returns the in-game page.
 9. Open **Music -> Web Music Player -> External** in game and verify the `Spirit Sync` entry appears.
-10. Open **Music -> Custom**, import the generated `SpiritSync\CustomAudio\Spotify\<artist>` folder if needed, and verify the native bottom bar shows the generated Spotify song title and folder/artist line.
-11. Verify the native Custom proxy play/pause maps to Spotify play/pause, and that starting a normal built-in Spirit City list pauses Spotify.
+   Play a Custom row, return to External and confirm the live player and device picker are reachable.
+10. Open **Music -> Custom**, check automatic lists and Pin to Custom followed by Refresh Folders, and verify the native list/bar show the mirrored track/artist filenames and playlist/album folder.
+11. Verify selecting multiple native rows starts their exact mapped Spotify URIs; verify play/pause, next/previous, volume, shuffle, and repeat, and verify a normal built-in Spirit City list pauses Spotify.
 12. Run `SpiritSyncUninstaller.exe` and verify the original `SpiritCity.exe` is restored.
 13. Reinstall afterward if the local machine should remain patched for continued testing.
 
@@ -269,13 +376,18 @@ Before release, scan committed files and the zip for:
 
 ## Current Limitations
 
-These were verified in-game against the Steam build labeled **2.4.1** (June 2026). See "Verified Native Save Behavior" below for the evidence.
+The historical 2.4.1 findings below remain useful. On Steam build 27153197 (CL 2284), an unmodified game also confirmed nested Custom playlists, live Refresh Folders, alphabetical filenames and encoded WAV lengths. A live release test is still required after changes to either side.
 
 - The external tile currently reuses an existing game thumbnail.
 - The in-game page defaults to Web API remote control of an existing Spotify device. Acting as its own Spotify Connect device is experimental and depends on Spotify's Web Playback SDK working inside Spirit City's embedded CEF browser.
-- The native bottom song bar is integrated through Spirit City's Custom audio system, not by replacing the game's internal Spotify-free music data. The bar shows the proxy slot name (`Spotify 01`..`NN`), intentionally generic; the live, always-current Spotify track/artist is shown on the in-game External -> Spirit Sync page.
-- **Live native title is a confirmed hard limit — do NOT re-attempt memory patching of the bar title.** Investigated exhaustively in 2.4.1 with three escalating experiments: (1) patching the track's source FStrings updates the Music *list* view but not the bottom bar; (2) patching the bar's `.wav` path string (both writable copies) does not change the bar on a track change; (3) patching *every* copy including read-only (via VirtualProtect) still does not change it. Decisive proof: a memory-wide search for the displayed string (e.g. `Spotify 03`) returns ZERO matches even while the bar shows it — the only matching bytes are the `.wav` file path. So the bar text is rasterized **Slate glyphs**, and its title is **baked at folder-import time** (on launch, from the filename) into a form that is not a reachable string; after import the bar only re-renders on a game-driven track change and reuses the cached title (it does not re-read the path). The only lever on the bar title is the filename at scan time (= launcher naming), which cannot track Spotify live. Spotify auto-advance also produces no native track change to ride. Naming the proxy after the launch track or the queue was considered and rejected: it shows a real song only until the first skip/auto-advance, then displays the WRONG song. Generic `Spotify NN` + the live External page is the chosen, honest design.
-- **The whole native bottom bar drives Spotify** (verified in 2.4.1): play/pause, volume, shuffle, repeat/loop, next, and previous. Volume/shuffle/repeat come from `SCLS_MusicPlayer.sav` (`currentVolume`, `isShuffle`, `isLoop`); next/previous come from a process-memory scan (see "Native next/previous" below). Save-driven syncs are only-on-change with a per-session baseline, so entering the proxy never clobbers Spotify's existing state.
+- The native bottom song bar reads Custom audio filenames. Visible filenames start with `<title> - <artist>`. Replace internal periods with middle dots to keep the full text available. Generic `Spotify NN` rows exist only as a first-launch fallback.
+- **Arbitrary live title mutation is still a confirmed hard limit — do NOT re-attempt memory patching of the bar title.** Investigated exhaustively in 2.4.1 with three escalating experiments: (1) patching the track's source FStrings updates the Music *list* view but not the bottom bar; (2) patching the bar's `.wav` path string (both writable copies) does not change the bar on a track change; (3) patching *every* copy including read-only (via VirtualProtect) still does not change it. A memory-wide search for displayed text returned no direct string while visible; the bar is rasterized Slate glyphs and its title is baked from the filename at folder-scan time. Use truthful filenames, pin and refresh folders for native list changes, and show live Spotify metadata on the External page.
+- **The whole native bottom bar drives Spotify**: play/pause, volume, shuffle, repeat/loop, next, and previous. Volume/shuffle/repeat come from `SCLS_MusicPlayer.sav`; the exact current row normally comes from the logged WAV size (see "Native track selection" below). A real manifest starts the exact URI and retains the original album/playlist context or ordered URI remainder. Save-driven volume/shuffle/repeat remain only-on-change with a per-session baseline, so entering the proxy does not clobber Spotify's existing state.
+- A native row must never be sent as a one-track request. Playlist/album manifests always start their
+  full context with an offset, including under shuffle. Liked Songs/queue manifests always send the
+  ordered URI remainder. The bridge applies the native shuffle state after establishing that context,
+  so playback can continue rather than stopping after the selected song.
+- The [December 2026 corrections](https://developer.spotify.com/personal/documentation/web-api/references/changes/december-2026) allow reading accessible user-owned playlists beyond the signed-in user’s own playlists. Let Spotify decide visibility. On 403/404 use a queue fallback for Automatic, but report a blocked explicit pin. Network errors, 429 and failed refreshes must leave the last working library intact.
 - Native built-in list playback pauses Spotify through the runtime patcher's save-file monitor (verified working). On a fresh launch the game may auto-start a built-in list, which keeps Spotify paused until you play the Spotify Custom proxy track instead.
 - Runtime menu patching depends on strings observed in the current Steam build. The External entry's YouTube URL and "Peaceful Piano" label were both still present and patchable in 2.4.1.
 
@@ -290,21 +402,28 @@ Confirmed by toggling native music in-game and diffing `%LOCALAPPDATA%\SpiritCit
 - **`ImportFolderAddress` must follow UE's FString encoding or the proxy silently fails to appear.** An ASCII-only path serializes as UTF-8 with a **positive** length; a path containing ANY non-ASCII character (e.g. a Japanese or accented artist folder) MUST serialize as **UTF-16LE with a NEGATIVE** length (magnitude = code units including the null terminator). Writing non-ASCII as positive-length UTF-8 makes the game read the bytes as Latin-1, look for a folder that does not exist, and show only the built-in "Liked songs" slot (id 200). The launcher's writer (`TryReplaceTaggedString`) and both readers (launcher + patcher `TryFindTaggedString`/`ReadImportFolderAddress`) handle both encodings; correctness is byte-round-trip verified. ASCII artists happened to work before this fix because UTF-8 == ASCII.
 - On a fresh launch the save's `currentPlaylistID` can briefly reflect the previous session until the game rewrites it, so the patcher's first reads after launch may lag the visible UI.
 
-### Native next/previous (track-index detection)
+### Native track selection
 
-Next/previous are NOT in any save, so the launcher makes the proxy a **multi-track** playlist of identically-silent tracks (one real WAV plus hard links, named `Spotify 01`..`Spotify NN`, created in order so the game lists them in that order). The runtime patcher's `NativeTrackController` then, every 600ms while the proxy is the active playlist, scans the game's memory and **counts how often each slot's name appears**: the game references the CURRENT track's name more than the others, so the most-referenced name is the current track. When that index changes the user pressed native next/previous, and the patcher forwards it to Spotify (`/api/player/next`/`/previous`). This is **coupled to the import-folder encoding fix above**: a non-ASCII proxy that does not import can never be the active playlist, so next/back silently no-op until the playlist appears (this was the actual cause of a "next/back stopped working" report — the proxy had a Japanese artist name and never imported).
+The save has no track index. Each padded, duration-matched WAV has a unique byte count in
+the root manifest. On this game build `LogRuntimeAudioImporter` logs the encoded size followed
+by a successful import marker. `AudioImportLog` follows only a new session's successful WAV
+decodes. Reject startup history, incomplete lines and failures. File-change events wake the
+controller immediately, backed by a 35 ms poll. A pause/resume usually has no new decode.
 
-Ranking signal: use the **display name** ("Spotify NN") count as primary. Measured live, the playing slot's title out-counts every other slot by a clean, stable margin and the just-played slot drops back to the baseline, whereas the file-name and full-path counts LINGER for the previous track after a skip (the audio subsystem keeps them resident) and can tie. Display+file summed is the fallback when the display margin is not decisive (e.g. the music panel is closed).
+When the game does not log a usable signal, `LoadedPathFallback` retains the bounded, read-only
+loaded-path detector. Generic slots still map relative skips. Keep the expensive fallback lazy,
+avoid scanning while paused, and keep native playback independent of the optional menu patch.
+Disable selection detection with `--no-native-track-skip`. The older `trackscan` diagnostic expects
+an individual WAV subfolder.
 
-Performance: a naive scan of all private-committed memory is ~5GB across ~58k regions and took ~20s per poll, so skips lagged ~10-20s and felt dead. Three things keep it ~1s: a **prefix pre-filter** (one check for the shared `Spotify ` name prefix skips the per-slot counting on the near-all regions that lack it), a **16MB region-size cap** (the slot strings live in <=3MB heap pools; the multi-GB asset/render buffers never hold them), and a single **reused buffer** (no per-region allocation). The `trackscan` diagnostic mode (`SpiritCityRuntimePatch trackscan --process=<name> --spotify-proxy-folder=<path>`) prints per-slot display/file/path counts plus read volume against the live game — use it to re-tune if a game update moves the strings into larger regions.
-
-Multi-step: several quick native presses land between scans, so the index can jump multiple slots at once; the patcher sends one Spotify skip per slot moved (the shorter way around the ring) instead of collapsing the jump into a single skip, so no presses are dropped. Verified in 2.4.1: native next ~1s latency, previous ~0.3s, three rapid nexts advanced Spotify multiple tracks.
-
-Why this design: it depends only on the generic UE behavior that the current item is referenced most, not on build-specific memory offsets, so it survives game updates better than offset hooks. Caveats: names must be SHORT (the bar truncates long titles, which would break the count), the bar shows the slot name not the live song, it needs at least two tracks, loop-on makes skipping wrap, and shuffle makes native next pick a random slot (the patcher maps any change under shuffle to a single Spotify next). Disable with `--no-native-track-skip`.
+Albums and playlists use context with a URI offset or a positional offset for duplicate tracks.
+Liked Songs and queue rows retain an ordered remainder up to 100 tracks, wrapping the final row
+to avoid a one-track request. Apply shuffle after play, never by truncating the queue.
+A naturally aligned advance should preserve Spotify's current position.
 
 ### Patcher lifecycle (must stop with the game)
 
-The runtime patcher runs in `watch` mode and drives the user's Spotify from the **last-written save** — play/pause each poll plus a 4s enforcement that re-pauses (built-in track active) or re-resumes (proxy active) so an external change can't desync it while the game is up. Because it acts on the save, not on a live game signal, it MUST stop when the game stops; otherwise an orphaned patcher keeps pausing/resuming Spotify every 4s for the full `--duration-sec` (12h), which the user experiences as **Spotify starting and pausing on its own**. The launcher kills the patcher on a clean game exit, but that path is skipped if the launcher itself is force-killed (e.g. Steam's Stop button) or the game is relaunched. Two defenses cover this: (1) every controller checks the game's `process.HasExited` at the top of each poll and self-terminates within ~1.5s of exit, independent of the launcher; (2) the launcher calls `StopOrphanedRuntimePatchers()` to kill any leftover `SpiritCityRuntimePatch` before starting a new one. Verified by force-killing the launcher and then the game: the orphaned patcher exited ~2s later. The 4s enforcement itself is correct **while the game runs** — do not remove it; only the missing liveness check was the bug.
+The runtime patcher runs in `watch` mode and drives Spotify from this session’s **new saves and WAV decodes** — play/pause each poll plus a 4s enforcement that re-pauses (built-in track active) or re-resumes (proxy active) so an external change can't desync it while the game is up. Because it acts on the save, not on a live game signal, it MUST stop when the game stops; otherwise an orphaned patcher keeps pausing/resuming Spotify every 4s for the full `--duration-sec` (12h), which the user experiences as **Spotify starting and pausing on its own**. The launcher kills the patcher on a clean game exit, but that path is skipped if the launcher itself is force-killed (e.g. Steam's Stop button) or the game is relaunched. Two defenses cover this: (1) every controller checks the game's `process.HasExited` at the top of each poll and self-terminates within ~1.5s of exit, independent of the launcher; (2) the launcher calls `StopOrphanedRuntimePatchers()` to kill any leftover `SpiritCityRuntimePatch` before starting a new one. Verified by force-killing the launcher and then the game: the orphaned patcher exited ~2s later. The 4s enforcement itself is correct **while the game runs** — do not remove it; only the missing liveness check was the bug.
 
 ## Useful Investigation Tools
 
