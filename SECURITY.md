@@ -2,13 +2,13 @@
 
 ## Report a security problem
 
-Use [GitHub’s private vulnerability form](https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/security/advisories/new). Include the Spirit Sync version, Windows version, relevant feature, impact and the smallest safe reproduction you have. Keep real credentials, account details and private playlists out of reports. Please keep security findings private while they’re being addressed.
+Use [GitHub’s private vulnerability form](https://github.com/EagleBearerYS/Spirit-Sync/security/advisories/new). Include the Spirit Sync version, Windows version, relevant feature, impact and the smallest safe reproduction you have. Keep real credentials, account details and private playlists out of reports. Please keep security findings private while they’re being addressed.
 
-General bugs go to the [public issue tracker](https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/issues/new/choose). Fixes target the current development branch and latest release. Older builds may require an upgrade.
+General bugs go to the [public issue tracker](https://github.com/EagleBearerYS/Spirit-Sync/issues/new/choose). Fixes target the current development branch and latest release. Older builds may require an upgrade.
 
 ## Verify a download
 
-Download from [this repository’s releases](https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/releases). The setup app is unsigned. Windows may show an unknown-publisher warning. Check the source and compare the SHA-256 hash with the value on the matching release before running the file.
+Download from [this repository’s releases](https://github.com/EagleBearerYS/Spirit-Sync/releases). The setup app is unsigned. Windows may show an unknown-publisher warning. Check the source and compare the SHA-256 hash with the value on the matching release before running the file.
 
 ```powershell
 Get-FileHash -LiteralPath .\SpiritSyncSetup.exe -Algorithm SHA256

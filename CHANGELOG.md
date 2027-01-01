@@ -19,4 +19,4 @@ The External menu depends on the game build. The native bar shows the selected C
 
 ## 0.1.0
 
-[First public test build](https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/releases/tag/v0.1.0) with separate install and removal tools. Its setup and player differ from 0.3.0.
+[First public test build](https://github.com/EagleBearerYS/Spirit-Sync/releases/tag/v0.1.0) with separate install and removal tools. Its setup and player differ from 0.3.0.

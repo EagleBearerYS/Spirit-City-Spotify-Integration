@@ -5,7 +5,7 @@
 ## Installation
 
 1. Launch Spirit City once through Steam, then close the game. This lets the game create its settings. If you already use a personal Custom folder, Spirit Sync leaves it selected.
-2. Use the **SpiritSyncSetup.exe** asset from the [project’s GitHub releases](https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/releases). Choose the version matching this guide, 0.3.0 or newer. GitHub’s automatic source archives are for developers.
+2. Use the **SpiritSyncSetup.exe** asset from the [project’s GitHub releases](https://github.com/EagleBearerYS/Spirit-Sync/releases). Choose the version matching this guide, 0.3.0 or newer. GitHub’s automatic source archives are for developers.
 3. Open setup. If your game doesn’t appear, in Steam right-click the game and select **Manage → Browse local files**. In setup, click **Browse** and select `SpiritCity.exe` in that directory.
 4. Select **Install**. The standard setup includes the runtime. Keep the EXE or download it again when you need it.
 
@@ -73,7 +73,7 @@ The last game build used for live integration checks was **2.4.1, Steam build 27
 | Setup reports an unknown launcher or unexpected files | Preserve the files. Check for other mods and finish Steam’s update. If a recovery folder is shown, keep it until you’ve confirmed your launcher and settings are intact. |
 | Setup shows an access or lock error | Close the game and any standalone bridge. Wait for Steam to finish. Check folder permissions and available space. Keep Windows security protections enabled. |
 
-The initial launcher stays at `SpiritCityBackup.exe`. After a Steam update the latest recognized launcher can be saved separately as `SpiritCitySteamBackup.exe`. Removal keeps an already-restored Steam launcher or restores the most recent verified backup. If the runtime menu changed, reinstalling the same version may leave it unsupported. Include the game build in a [bug report](https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/issues/new/choose).
+The initial launcher stays at `SpiritCityBackup.exe`. After a Steam update the latest recognized launcher can be saved separately as `SpiritCitySteamBackup.exe`. Removal keeps an already-restored Steam launcher or restores the most recent verified backup. If the runtime menu changed, reinstalling the same version may leave it unsupported. Include the game build in a [bug report](https://github.com/EagleBearerYS/Spirit-Sync/issues/new/choose).
 
 ## Playback troubleshooting
 

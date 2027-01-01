@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         **This report will be public.** Keep tokens, client IDs, secrets, account names, callback URLs and private playlists out of it. Never attach your game folder, settings files, saves or a complete log.
-        For a security issue, [report it privately](https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/security/advisories/new).
+        For a security issue, [report it privately](https://github.com/EagleBearerYS/Spirit-Sync/security/advisories/new).
   - type: dropdown
     id: area
     attributes:

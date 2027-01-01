@@ -163,7 +163,7 @@ $("openReleases").onclick = async () => {
     }
   } catch {
     // Keep the address selectable if Windows cannot launch the browser.
-    hint.textContent = "Open https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/releases/latest in your browser.";
+    hint.textContent = "Open https://github.com/EagleBearerYS/Spirit-Sync/releases/latest in your browser.";
     hint.hidden = false;
     hint.scrollIntoView({ block: "nearest" });
   } finally {

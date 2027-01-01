@@ -43,4 +43,4 @@ Use a new empty extraction folder each time. The installer and launcher tests cr
 
 Keep fixes focused. Include a regression test or a short reproduction. For UI changes include a compact-window screenshot with fictional data. For changes touching saves or installation, demonstrate how unrelated files and the stock launcher are preserved.
 
-Use the [issue forms](https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/issues/new/choose) for bugs and feature requests. Follow [SECURITY.md](SECURITY.md) for private reports.
+Use the [issue forms](https://github.com/EagleBearerYS/Spirit-Sync/issues/new/choose) for bugs and feature requests. Follow [SECURITY.md](SECURITY.md) for private reports.

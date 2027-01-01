@@ -238,7 +238,7 @@ export function createBridge(config: AppConfig, spotify = new SpotifyClient(conf
   browserLink("/api/open-login", () => baseUrl() + "/login?from=game", "Open /login in your browser on this PC.");
   browserLink("/api/open-dashboard", () => "https://developer.spotify.com/dashboard",
     "Open the Spotify Developer Dashboard in your browser.");
-  browserLink("/api/open-releases", () => "https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/releases/latest",
+  browserLink("/api/open-releases", () => "https://github.com/EagleBearerYS/Spirit-Sync/releases/latest",
     "Open Spirit Sync releases on GitHub in your browser.");
 
   // Open only recognized Spotify destinations, on deliberate same-origin clicks.

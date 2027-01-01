@@ -258,7 +258,7 @@ test("browser buttons open only fixed destinations on an explicit same-origin re
   assert.equal(config.tokenStorePath, undefined);
   const links = {
     "/api/open-dashboard":"https://developer.spotify.com/dashboard",
-    "/api/open-releases":"https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/releases/latest",
+    "/api/open-releases":"https://github.com/EagleBearerYS/Spirit-Sync/releases/latest",
     "/api/open-login":origin + "/login?from=game",
   };
   for (const url of Object.keys(links)) {

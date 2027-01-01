@@ -12,7 +12,7 @@ namespace SpiritSyncSetup;
 // server-provided URL, downloaded script or remote installer runs in this process.
 internal static class Updates
 {
-    internal const string Repository = "EagleBearerYS/Spirit-City-Spotify-Integration";
+    internal const string Repository = "EagleBearerYS/Spirit-Sync";
     internal const string Releases = "https://github.com/" + Repository + "/releases/latest";
     internal const string Guide = "https://github.com/" + Repository + "#readme";
     internal const string Bugs = "https://github.com/" + Repository + "/issues/new/choose";

@@ -2,9 +2,9 @@
 
 Control Spotify from **Spirit City: Lofi Sessions** on Steam for Windows. Search for a song, browse Liked Songs or move playback from your phone to your PC without leaving the game. There’s no playlist import step.
 
-**0.3.0 preview** · The source and screenshots show the release candidate. The installer is in testing. The [public 0.1.0 build](https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/releases/tag/v0.1.0) uses a different setup and player.
+**0.3.0 preview** · The source and screenshots show the release candidate. The installer is in testing. The [public 0.1.0 build](https://github.com/EagleBearerYS/Spirit-Sync/releases/tag/v0.1.0) uses a different setup and player.
 
-[Setup guide](docs/guide.md) · [Releases](https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/releases) · [Report a bug](https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/issues/new/choose) · [Privacy](PRIVACY.md)
+[Setup guide](docs/guide.md) · [Releases](https://github.com/EagleBearerYS/Spirit-Sync/releases) · [Report a bug](https://github.com/EagleBearerYS/Spirit-Sync/issues/new/choose) · [Privacy](PRIVACY.md)
 
 ![Spirit Sync showing a playlist, artwork, track titles, Spotify Connect device and volume controls](docs/images/library.png)
 
@@ -39,6 +39,6 @@ Spotify plays the audio. Spirit Sync gives the native player silent placeholders
 
 Run **the same setup app**. Use **Check for updates** to find the latest stable release, then run the newer setup to keep your login and pins. If a Steam update restores the original launcher, close the game and choose **Enable** or **Repair**. Choose **Disable** to keep your settings or **Uninstall** to remove Spirit Sync. [Game updates and recovery](docs/guide.md#steam-updates-and-recovery)
 
-[Release notes](CHANGELOG.md) · [Security](SECURITY.md) · [Build from source](https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/blob/main/CONTRIBUTING.md) · [License](LICENSE)
+[Release notes](CHANGELOG.md) · [Security](SECURITY.md) · [Build from source](https://github.com/EagleBearerYS/Spirit-Sync/blob/main/CONTRIBUTING.md) · [License](LICENSE)
 
 Spirit Sync is an unofficial, non-commercial community project. It is independent of Spotify, Mooncube Games and Valve. Screenshots use fictional library data and original sample artwork.

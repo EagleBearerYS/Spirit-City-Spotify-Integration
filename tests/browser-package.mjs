@@ -66,7 +66,7 @@ childProcess.spawn = (exe, args, options) => {
     trace({ event: "login-requested" });
   } else if (args[0] === "https://developer.spotify.com/dashboard") {
     trace({ event: "dashboard-requested" });
-  } else if (args[0] === "https://github.com/EagleBearerYS/Spirit-City-Spotify-Integration/releases/latest") {
+  } else if (args[0] === "https://github.com/EagleBearerYS/Spirit-Sync/releases/latest") {
     trace({ event: "releases-requested" });
   } else {
     assert.deepEqual(args, ["spotify:collection:tracks"]);
