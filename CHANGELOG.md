@@ -6,6 +6,7 @@
 - **Browser sign-in** lets invited testers use a configured build without developer setup. Spirit Sync checks library access before saving the login and explains how to recover from cancellation or a missing invite.
 - **Browse directly** in the game. Search, Liked Songs, playlists and albums work without a startup import. The player adjusts to compact windows and can jump to a position in a large list.
 - **Native playback** uses track titles and artists, playlist artwork and ordered folders of up to 100 tracks. Covers leave space for game labels. Rapid changes to playback settings are detected even when two saves share a timestamp. Pin up to 32 sources with a combined 5,000 tracks.
+- **Link folder** helps first-time players set up the optional Custom list. It appears when Spirit City still needs a folder selection.
 - **Spotify Connect** lets you move a paused or playing session to another available device. Volume follows the selected device, including mute and device-specific restrictions.
 - **Recovery and privacy** include Steam launcher backups, guarded file replacement, Windows protection for saved logins, tighter browser access and explicit disconnect cleanup.
 - **Updates** are user-initiated. Run a newer setup to update in place.

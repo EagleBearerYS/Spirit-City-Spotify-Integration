@@ -12,9 +12,11 @@ $scripts = Join-Path $repo 'scripts'
 . (Join-Path $scripts 'spirit-sync-install-common.ps1')
 
 $artifacts = Join-Path $repo 'artifacts'
-$fixture = Join-Path $artifacts ('install-test-' + [IO.Path]::GetRandomFileName())
+# Leave space for game filenames even in a nested checkout. The writer's
+# explicit path limit and recovery are tested separately by library-stress.
+$fixture = Join-Path $artifacts ('i-' + [IO.Path]::GetRandomFileName())
 $steam = Join-Path $fixture 'Steam'
-$library = Join-Path $fixture 'Other library'
+$library = Join-Path $fixture 'B'
 $game = Join-Path $library 'steamapps\common\Spirit City Lofi Sessions'
 $rootExe = Join-Path $game 'SpiritCity.exe'
 $first = Join-Path $game 'SpiritCityBackup.exe'

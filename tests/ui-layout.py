@@ -66,6 +66,7 @@ class Fixture:
         self.speakers = []
         self.fail_transfer = False
         self.fail_opener = False
+        self.folder_linked = None
         self.hold_login = False
         self.hold_logout = False
         self.missing = set()
@@ -84,6 +85,10 @@ class Fixture:
                    if folders > len(sources) else "In Music → Custom, click Refresh Folders, then choose a folder.")
         self.library = {"state": "ready", "tracks": sum(sizes), "playlists": len(sources),
                         "sources": sources, "folders": folders, "message": message}
+        if self.folder_linked is not None:
+            self.library["customFolderLinked"] = self.folder_linked
+            if not self.folder_linked:
+                self.library["message"] = "Choose the Spirit Sync folder once in Music → Custom."
 
     def route(self, route):
         request = route.request
@@ -193,8 +198,10 @@ class Fixture:
                     "albums": [dict(playlist(1), name="Album · " + LONG, source="spotify:album:A")],
                     "next": None}
         if path == "/api/native-export/selection":
+            if self.folder_linked is not None:
+                return {**self.selection, "customFolderLinked": self.folder_linked}
             return self.selection
-        if path == "/api/native-library":
+        if path in ("/api/native-library", "/api/native-library/refresh"):
             return self.library
         if path == "/api/native-library/pin":
             self.select([body["source"]], self.selection["limit"])
@@ -405,6 +412,7 @@ class Layout:
         page.wait_for_function("() => parseInt(volumeValue.textContent) > 0")
         page.click(".pin")
         page.wait_for_selector(".pin.pinned")
+        assert page.locator("#linkCustomFolder").is_hidden()
         assert "First 100 in Custom" in page.locator(".hero p").inner_text()
         self.check("pinned", controls, containers, True)
         if self.size == "571x342":
@@ -673,6 +681,100 @@ class Layout:
             assert "up to 32" in page.inner_text("#exportStatus")
             assert page.locator(".option.chosen").count() == 32
 
+    def folder_setup(self):
+        if self.size not in ("320x240", "571x342", "840x500"):
+            return
+        page, fixture = self.page, self.fixture
+        fixture.counts = {}
+        fixture.folder_linked = False
+        fixture.selection = {"configured": False, "sources": [], "limit": 100}
+        path = r"D:\Games & apps\Spirit City\SpiritSync\CustomAudio\Spotify"
+        requests = []
+
+        def folder(route):
+            request = route.request
+            requests.append((request.method, request.headers.get("origin"), request.post_data_json))
+            if len(requests) == 2:
+                return route.fulfill(status=409, json={"error": "Unavailable"})
+            return route.fulfill(json={"folder": path})
+
+        # Exercise clipboard fallback without touching the system clipboard.
+        page.add_init_script("""
+            window.copies = [];
+            Object.defineProperty(navigator, 'clipboard', {value: {async writeText(value) {
+                if (window.blockCopy) throw new Error('Unavailable');
+                window.copies.push(value);
+            }}});
+            document.execCommand = () => false;
+        """)
+        page.route("**/api/native-library/folder", folder)
+        page.goto(ORIGIN + "/spirit-sync")
+        page.wait_for_selector("#results .track")
+        assert page.locator("#linkCustomFolder").is_hidden()
+        page.click(".pin")
+        page.wait_for_selector("#linkCustomFolder")
+        assert not requests
+        page.keyboard.press("Escape")
+        self.check("link-player", ".pin.pinned #linkCustomFolder .hero>.play .track", ".hero #results", True)
+        assert page.locator("#results").evaluate("e => e.clientHeight >= 39")
+        page.focus("#linkCustomFolder")
+        page.keyboard.press("Enter")
+        page.wait_for_function("() => customFolderPath.value.length > 0")
+        assert page.input_value("#customFolderPath") == path
+        assert not page.evaluate("copies.length")
+        details = page.inner_text("#folderDialog")
+        assert all(t in details for t in ("Music → Custom → Select Custom Folder", "down arrow", "Folder box",
+                                           "Select Folder", "Optional", "replaces", "files stay untouched"))
+        controls = "#closeFolder #copyFolder #customFolderPath #folderDialog>p:last-child"
+        self.check("link-guide", controls, "#folderDialog", True)
+        page.click("#copyFolder")
+        page.wait_for_function("() => folderStatus.textContent.includes('Copied')")
+        assert page.evaluate("copies") == [path]
+        page.evaluate("window.blockCopy = true")
+        page.click("#copyFolder")
+        page.wait_for_function("() => folderStatus.textContent.includes('Ctrl+C')")
+        assert page.locator("#customFolderPath").evaluate(
+            "e => document.activeElement === e && !e.selectionStart && e.selectionEnd === e.value.length")
+        self.check("link-manual", controls + " #folderStatus", "#folderDialog", True)
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#linkCustomFolder:focus")
+        page.reload()
+        page.wait_for_selector("#linkCustomFolder")
+        page.click(".pin.pinned")
+        frame = page.frame_locator("#customManager")
+        frame.locator("#linkCustomFolder").click()
+        frame.get_by_role("button", name="Retry", exact=True).click()
+        frame.get_by_role("button", name="Copy folder").wait_for()
+        assert frame.locator("#customFolderPath").input_value() == path
+        page.keyboard.press("Escape")
+        frame.locator("#folderDialog").wait_for(state="detached")
+        assert page.locator("#customDialog").is_visible()
+        assert requests == [("POST", ORIGIN, {})] * 3
+        page.goto(ORIGIN + "/native-export")
+        page.wait_for_selector("#linkCustomFolder")
+        self.check("link-manager", "#linkCustomFolder #saveExportButton #fitLimit #folderHelp",
+                   "main footer #exportOptions", True)
+        assert page.locator("#exportOptions").evaluate("e => e.clientHeight >= 38")
+        fixture.folder_linked = True
+        fixture.select(["spotify:liked"], 100)
+        with page.expect_response("**/api/native-library/refresh"):
+            page.click("#saveExportButton")
+        page.wait_for_function("() => exportStatus.textContent.includes('Refresh Folders')")
+        assert page.locator("#linkCustomFolder").is_hidden()
+        fixture.selection = {"configured": False, "sources": [], "limit": 100}
+        fixture.library.update(customFolderLinked=False, message="Choose the Spirit Sync folder once in Music → Custom.")
+        page.reload()
+        page.wait_for_selector("#linkCustomFolder")
+        self.check("link-automatic", "#linkCustomFolder #saveExportButton #recommendations", "main footer", True)
+        fixture.library.update(state="error", message="Not available")
+        page.reload()
+        page.wait_for_selector("#recommendations")
+        assert page.locator("#linkCustomFolder").is_hidden()
+        assert len(requests) == 3, "Folder path must be requested only on demand"
+        fixture.folder_linked = None
+        fixture.select(["spotify:liked"], 100)
+        page.unroute("**/api/native-library/folder", folder)
+
     def logout(self):
         if self.size not in CAPTURE:
             return
@@ -874,7 +976,7 @@ def main():
             page.set_default_timeout(3500)
             page.on("pageerror", lambda error: fixture.errors.append(str(error)))
             layout = Layout(page, fixture, size)
-            for action in (layout.player, layout.manager, layout.logout, layout.setup, layout.sign_in):
+            for action in (layout.player, layout.manager, layout.folder_setup, layout.logout, layout.setup, layout.sign_in):
                 try:
                     action()
                 except Exception as error:

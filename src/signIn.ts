@@ -7,7 +7,7 @@ const lifetime = 10 * 60 * 1000;
 type Attempt = { verifier: string; game: boolean; expires: number; sequence: number };
 
 const messages = {
-  connected: ["Spotify connected", "Return to Spirit City. Open Music → External → Spirit Sync to browse your library. For the game’s own controls, open Music → Custom and choose Refresh Folders if needed."],
+  connected: ["Spotify connected", "Return to Spirit City. Open Music → External → Spirit Sync to browse your library. To use the game’s bottom bar, choose Pin to Custom on a playlist and follow the steps there."],
   cancelled: ["Sign-in cancelled", "You can keep using Spirit City. Connect Spotify whenever you’re ready to listen."],
   expired: ["Start sign-in again", "This sign-in link has expired or a newer tab replaced it. Finish in the newest tab, or try again here."],
   permissions: ["Allow access to Spotify", "Spirit Sync needs permission to read your library and control playback. Sign in again to review the request."],

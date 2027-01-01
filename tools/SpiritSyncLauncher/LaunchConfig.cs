@@ -82,6 +82,60 @@ static class LaunchConfig
     }
 }
 
+// Unreal's explicit -UserDir is read-only. A malformed or ambiguous override
+// must never select the default profile for either seeding or watching.
+sealed record GameProfile(string Saved, bool Alternate)
+{
+    internal string CustomSave => Path.Combine(Saved, "SaveGames", CustomMusicSave.FileName);
+    internal string MusicSave => Path.Combine(Saved, "SaveGames", "SCLS_MusicPlayer.sav");
+
+    internal static GameProfile? Resolve(LauncherOptions options, bool runtimeInstalled)
+    {
+        string? alternate = null;
+        foreach (var arg in options.GameArgs)
+        {
+            var option = arg.Trim().Trim('"').TrimStart('-', '/');
+            var equals = option.IndexOf('=');
+            var name = equals < 0 ? option : option[..equals];
+            if (!name.Trim().Equals("UserDir", StringComparison.OrdinalIgnoreCase)) continue;
+            if (alternate != null || equals < 0) return null;
+            alternate = option[(equals + 1)..].Trim().Trim('"');
+        }
+        if (alternate != null)
+        {
+            if (!CustomMusicSave.IsLocalPath(alternate)) return null;
+            return new(Path.Combine(Path.GetFullPath(alternate), "Saved"), Alternate: true);
+        }
+        if (!runtimeInstalled || options.NoRuntimePatch) return null;
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return string.IsNullOrEmpty(local) ? null : new(Path.Combine(local, "SpiritCity", "Saved"), Alternate: false);
+    }
+
+    internal bool CanWatch => CustomMusicSave.IsLocalPath(CustomSave) &&
+        CustomMusicSave.IsLocalPath(MusicSave) && CustomMusicSave.IsLocalPath(Path.Combine(Saved, "Logs", "SpiritCity.log"));
+
+    // The watcher derives Custom and Logs from the music save directory.
+    internal static string? WatchArgument(GameProfile? profile) =>
+        profile is not { CanWatch: true } ? "--menu-only" :
+        profile.Alternate ? $"--music-save={profile.MusicSave}" : null;
+
+    internal bool SeedDefault(string proxy)
+    {
+        // Validate existing ancestors before even creating a missing Spotify folder.
+        if (Alternate || !CustomMusicSave.IsLocalPath(proxy)) return false;
+        if (!Directory.Exists(Path.Combine(Path.GetDirectoryName(proxy)!, ".spotify-previous")))
+            Directory.CreateDirectory(proxy);
+        return CustomMusicSave.Seed(CustomSave, proxy);
+    }
+
+    internal static void ConfigureBridge(IDictionary<string, string?> environment, GameProfile? profile)
+    {
+        if (profile != null && CustomMusicSave.IsLocalPath(profile.CustomSave))
+            environment[CustomMusicSave.StatusPathVariable] = profile.CustomSave;
+        else environment.Remove(CustomMusicSave.StatusPathVariable);
+    }
+}
+
 sealed record LauncherOptions(
     string? GameRoot,
     string? BridgeRoot,

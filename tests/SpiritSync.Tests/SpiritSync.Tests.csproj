@@ -8,5 +8,6 @@
   <ItemGroup>
     <ProjectReference Include="../../tools/SpiritCityRuntimePatch/SpiritCityRuntimePatch.csproj" />
     <Compile Include="../../tools/SpiritSyncLauncher/ExternalMenu.cs" Link="ExternalMenu.cs" />
+    <Compile Include="../../tools/SpiritSyncLauncher/LaunchConfig.cs" Link="LaunchConfig.cs" />
   </ItemGroup>
 </Project>

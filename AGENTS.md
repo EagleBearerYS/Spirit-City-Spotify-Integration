@@ -84,6 +84,7 @@ POST /api/music/refresh
 GET  /api/native-library
 POST /api/native-library/refresh
 POST /api/native-library/pin
+POST /api/native-library/folder
 GET  /api/config
 GET  /api/status
 GET  /api/now-playing
@@ -161,6 +162,11 @@ selection. Never redirect the initial homepage, searches, other videos or a diff
 - Seed `ImportFolderAddress` once to the stable parent `SpiritSync\CustomAudio\Spotify`. Back up
   the save and preserve existing personal folders. Never create a speculative save or overwrite an
   unrecognized property. The game's Refresh Folders button picks up new subfolders during play.
+  A fresh game can have no Custom save at all. Only offer Link folder if the installed writer reports
+  `customFolderLinked: false`. Return the generated folder path only on explicit same-origin requests.
+  Never send the existing personal folder path to the UI. After opening the instructions,
+  observe only the Custom save's metadata for up to two minutes. On a change use the read-only
+  `check-folder` command and the existing player status response. Never rebuild to check a link.
 - `POST /api/session/start` uses the current account without waiting for a playlist choice.
   Automatic uses an accessible active album or playlist, then the queue, then Liked Songs.
   Include Liked Songs and up to three additional library playlists where available. Pins and the

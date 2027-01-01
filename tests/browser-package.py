@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 import json
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,15 @@ def cover(i):
       <path d="M0 {59+i%3*8} Q24 59 50 {70-i%4*8} T100 53 V100 H0Z" fill="#{a}" opacity=".75"/>
       <path d="M0 68 Q28 {47+i%4*10} 70 73 L100 59 V100 H0Z" fill="#101f2f" opacity=".48"/>
       <path d="M0 79 L{20+i*5} 72 L100 {90-i*3} V100 H0Z" fill="#0a1225" opacity=".72"/></svg>"""
+
+
+def custom_save(folder):
+    # Synthetic Unreal string property. No real game save is opened.
+    address = (folder.as_posix() + "/\0").encode("utf-16le")
+    data = b"GVAS"
+    for key in (b"ImportFolderAddress\0", b"StrProperty\0"):
+        data += struct.pack("<i", len(key)) + key
+    return data + struct.pack("<iiBi", 0, 4 + len(address), 0, -(len(address) // 2)) + address + b"None\0\0\0\0\0"
 
 
 def exercise(origin, work):
@@ -243,6 +253,37 @@ def exercise(origin, work):
             assert len(playlists) == 5
             assert all(len(p["tracks"]) == 100 for p in playlists)
             print("PASS search without import, paused handoff, automatic 5-list / 500-row native sync")
+            previous = len(commands())
+            page.click('[data-source="spotify:playlist:PL0"]')
+            page.wait_for_selector('.track[data-index="1"]')
+            with page.expect_response("**/api/native-library/pin", timeout=30000) as pinned:
+                page.click("button.pin")
+            assert pinned.value.ok
+            assert pinned.value.json()["library"]["customFolderLinked"] is False
+            with page.expect_response("**/api/native-library/folder") as link:
+                page.click("#linkCustomFolder")
+            assert link.value.ok
+            assert link.value.headers["cache-control"] == "no-store"
+            assert Path(link.value.json()["folder"]) == work / "CustomAudio" / "Spotify"
+            page.wait_for_selector("#folderDialog")
+            page.wait_for_selector("#copyFolder")
+            page.click("#closeFolder")
+            page.wait_for_selector("#folderDialog", state="hidden")
+            setting = work / "Saved" / "SaveGames" / "SCLS_CustomMusic.sav"
+            assert not setting.exists()
+            assert previous == len(commands())
+            print("PASS unlinked Custom pin offers only its own folder without playback or save changes")
+            publishes = sum(e["event"] == "sync-library" for e in events())
+            setting.parent.mkdir(parents=True, exist_ok=True)
+            linked = custom_save(work / "CustomAudio" / "Spotify")
+            setting.write_bytes(linked)
+            page.wait_for_selector("#linkCustomFolder", state="detached", timeout=17000)
+            assert page.locator("a.pin.pinned").is_visible()
+            assert setting.read_bytes() == linked
+            assert sum(e["event"] == "check-folder" for e in events()) == 1
+            assert sum(e["event"] == "sync-library" for e in events()) == publishes
+            assert previous == len(commands())
+            print("PASS linked Custom hides the prompt in-session without rewriting or starting playback")
             page.click("#menuButton")
             page.click("#logOut")
             expect(page.locator("#cancelLogout")).to_be_focused()

@@ -9,35 +9,15 @@ if (mode is "protect-sign-in" or "open-sign-in")
     Environment.ExitCode = WindowsSignIn.Run(mode == "protect-sign-in");
     return;
 }
-if (mode is "sync-library" or "clear-library")
+if (mode is "sync-library" or "clear-library" or "check-folder")
 {
-    Environment.ExitCode = await LibraryBuilder.RunAsync(clear: mode == "clear-library");
+    Environment.ExitCode = await LibraryBuilder.RunAsync(clear: mode == "clear-library", checkOnly: mode == "check-folder");
     return;
 }
 const string processName = "SpiritCity-Win64-Shipping";
 var quiet = args.Any(arg => arg.Equals("--quiet", StringComparison.OrdinalIgnoreCase));
 var replacementUrl = GetArg(args, "--url") ?? "http://127.0.0.1:8012/spirit-sync";
 var bridgeBaseUrl = (GetArg(args, "--bridge-url") ?? "http://127.0.0.1:8012").TrimEnd('/');
-var musicSavePath = GetArg(args, "--music-save")
-    ?? Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "SpiritCity",
-        "Saved",
-        "SaveGames",
-        "SCLS_MusicPlayer.sav"
-    );
-var customMusicSavePath = GetArg(args, "--custom-music-save")
-    ?? Path.Combine(
-        Path.GetDirectoryName(musicSavePath) ?? "",
-        "SCLS_CustomMusic.sav"
-    );
-var spotifyProxyFolder = GetArg(args, "--spotify-proxy-folder");
-var nativeSpotifyPauseEnabled = !args.Any(arg =>
-    arg.Equals("--no-native-spotify-pause", StringComparison.OrdinalIgnoreCase)
-);
-var nativeTrackSkipEnabled = !args.Any(arg =>
-    arg.Equals("--no-native-track-skip", StringComparison.OrdinalIgnoreCase)
-);
 using var process = GetArg(args, "--pid") is string gameId
     ? Process.GetProcessById(int.Parse(gameId))
     : Process.GetProcessesByName(processName).FirstOrDefault()
@@ -55,18 +35,34 @@ if (mode.Equals("watch", StringComparison.OrdinalIgnoreCase))
         ? Math.Clamp(milliseconds, 500, 60000) : 1500;
     var duration = NativeSession.WatchDuration(GetArg(args, "--duration-sec"),
         GetArg(args, "--pid") != null && args.Contains("--until-game-exit"));
-    var gameLog = GetArg(args, "--game-log") ?? Path.Combine(
-        Path.GetDirectoryName(musicSavePath)!, "..", "Logs", "SpiritCity.log");
     using var session = new CancellationTokenSource(duration);
     process.EnableRaisingEvents = true;
     process.Exited += (_, _) => session.Cancel();
     if (process.HasExited) return;
 
-    var music = new NativeSession(process, musicSavePath, customMusicSavePath, gameLog,
-        spotifyProxyFolder, bridge, nativeSpotifyPauseEnabled, nativeTrackSkipEnabled, quiet);
     var menu = args.Contains("--no-menu-patch") ? Task.CompletedTask :
         Task.Run(() => WatchMenuAsync(process, replacementUrl, interval, quiet, session.Token));
-    try { await music.RunAsync(session.Token); }
+    try
+    {
+        // A rejected profile still has External. Follow the same PID and timeout,
+        // without resolving a default save, opening logs or starting playback.
+        if (args.Contains("--menu-only", StringComparer.OrdinalIgnoreCase))
+        {
+            await Task.Delay(Timeout.Infinite, session.Token);
+            return;
+        }
+        var musicSavePath = GetArg(args, "--music-save") ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "SpiritCity", "Saved", "SaveGames", "SCLS_MusicPlayer.sav");
+        var saves = Path.GetDirectoryName(musicSavePath) ?? "";
+        var customMusicSavePath = GetArg(args, "--custom-music-save") ?? Path.Combine(saves, CustomMusicSave.FileName);
+        var gameLog = GetArg(args, "--game-log") ?? Path.Combine(saves, "..", "Logs", "SpiritCity.log");
+        var music = new NativeSession(process, musicSavePath, customMusicSavePath, gameLog,
+            GetArg(args, "--spotify-proxy-folder"), bridge,
+            !args.Contains("--no-native-spotify-pause", StringComparer.OrdinalIgnoreCase),
+            !args.Contains("--no-native-track-skip", StringComparer.OrdinalIgnoreCase), quiet);
+        await music.RunAsync(session.Token);
+    }
     catch (OperationCanceledException) when (session.IsCancellationRequested) { }
     finally
     {

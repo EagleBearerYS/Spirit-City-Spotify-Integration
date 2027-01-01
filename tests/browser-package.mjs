@@ -24,6 +24,9 @@ assert.ok(basename(work).startsWith("spirit-sync-check-"), "Run this fixture thr
 const local = file => join(work, file);
 const load = file => import(pathToFileURL(join(pkg, "dist", file + ".js")));
 process.env.COMPUTERNAME = "Studio PC";
+// A player who has never chosen a Custom folder has no game save for it.
+// The real writer may only inspect this temporary profile.
+process.env.SPIRIT_SYNC_CUSTOM_SAVE_PATH = local("Saved/SaveGames/SCLS_CustomMusic.sav");
 const trace = entry => appendFileSync(local("trace.jsonl"), JSON.stringify(entry) + "\n");
 const reply = data => Response.json(data);
 const titles = ["Window Seat", "Sunrise at the Pier", "A Little More Time", "Faded Polaroid",
@@ -62,9 +65,9 @@ const spawn = childProcess.spawn;
 childProcess.spawn = (exe, args, options) => {
   if (exe === writer) {
     assert.equal(args.length, 1);
-    assert.ok(["sync-library", "clear-library"].includes(args[0]));
+    assert.ok(["sync-library", "clear-library", "check-folder"].includes(args[0]));
     assert.equal(options.cwd, work);
-    if (args[0] === "clear-library") trace({ event: "clear-library" });
+    trace({ event: args[0] });
     return spawn(exe, args, options);
   }
   assert.equal(basename(exe).toLowerCase(), "explorer.exe");

@@ -16,8 +16,13 @@ import { InputError } from "./playback.js";
 import { SpotifyApiError, SpotifyInviteRequired } from "./spotify.js";
 
 export class LibraryUnavailable extends Error {}
-export type BuildResult = { changed: boolean; playlists: number; folders?: number; tracks: number; generic?: boolean };
+export type BuildResult = {
+  changed: boolean; playlists: number; folders?: number; tracks: number; generic?: boolean;
+  customFolderLinked?: boolean;
+};
 export type LibraryWriter = ((lists: NativeImportResult[]) => Promise<BuildResult>) & {
+  customFolder?: string;
+  watchFolder?: (linked: () => void) => () => void;
   existing?: () => Promise<NativeImportResult[]>;
   clear?: () => Promise<void>;
 };
@@ -26,7 +31,7 @@ export function installedWriter(bridgeRoot: string): LibraryWriter | null {
   const exe = path.join(bridgeRoot, "SpiritCityRuntimePatch.exe");
   if (process.platform !== "win32" || !fs.existsSync(exe)) return null;
   let covers = new CoverArt();
-  const invoke = async (mode: "sync-library" | "clear-library", lists: NativeImportResult[]) => {
+  const invoke = async (mode: "sync-library" | "clear-library" | "check-folder", lists: NativeImportResult[]) => {
     const payload = lists.length ? await covers.prepare(lists) : [];
     return new Promise<BuildResult>((resolve, reject) => {
       const process = spawn(exe, [mode], {
@@ -40,6 +45,8 @@ export function installedWriter(bridgeRoot: string): LibraryWriter | null {
       process.once("close", code => {
         if (writeFailed || code !== 0) {
           console.warn("Native library writer failed. Exit code", code);
+          if (code === 206) return reject(new LibraryUnavailable(
+            "The game folder path is too long for Custom. Use the live player or move the game to a shorter Steam library path."));
           return reject(new LibraryUnavailable("Could not update Custom. Check the game folder and available space."));
         }
         try { resolve(JSON.parse(output) as BuildResult); }
@@ -52,6 +59,26 @@ export function installedWriter(bridgeRoot: string): LibraryWriter | null {
     });
   };
   const writer: LibraryWriter = lists => invoke("sync-library", lists);
+  writer.customFolder = path.join(bridgeRoot, "CustomAudio", "Spotify");
+  const save = process.env.SPIRIT_SYNC_CUSTOM_SAVE_PATH;
+  if (save && /^[a-z]:\\[^:]*\\Saved\\SaveGames\\SCLS_CustomMusic\.sav$/i.test(save)) {
+    // Only while someone is linking a folder. Observe metadata, including a
+    // missing file's creation. The native reader still validates the entire save.
+    writer.watchFolder = linked => {
+      let stopped = false, checking = false;
+      const changed = async (file: fs.Stats) => {
+        if (stopped || checking || !file.isFile() || !file.size) return;
+        checking = true;
+        try {
+          const result = await invoke("check-folder", []);
+          if (!stopped && result.customFolderLinked) linked();
+        } catch { /* The next write or library sync checks again. */ }
+        finally { checking = false; }
+      };
+      fs.watchFile(save, { interval: 1000, persistent: false }, changed);
+      return () => { stopped = true; fs.unwatchFile(save, changed); };
+    };
+  }
   writer.clear = async () => {
     covers = new CoverArt();
     const result = await invoke("clear-library", []);
@@ -67,6 +94,7 @@ type SyncProgress = ReadProgress & { phase: "loading" | "writing" | "saving"; pi
 type SyncStatus = {
   state: "ready" | "updating" | "offline" | "idle" | "error";
   tracks: number; playlists: number; folders?: number; sources: string[];
+  customFolderLinked?: boolean;
   message: string;
   progress?: SyncProgress;
 };
@@ -215,7 +243,28 @@ export class NativeSync {
 
   get current() { return this.status; }
 
+  private stopFolderWatch?: () => void;
+
+  watchFolder() {
+    if (!this.writer?.watchFolder || this.status.customFolderLinked !== false) return;
+    this.stopFolderWatch?.();
+    const stop = () => {
+      if (this.stopFolderWatch !== stop) return;
+      clearTimeout(timeout);
+      unwatch();
+      this.stopFolderWatch = undefined;
+    };
+    const unwatch = this.writer.watchFolder(() => {
+      if (this.stopFolderWatch !== stop || this.status.state !== "ready" || this.status.customFolderLinked !== false) return;
+      this.status = { ...this.status, customFolderLinked: true, message: "Music → Custom is linked." };
+      stop();
+    });
+    const timeout = setTimeout(stop, 120_000).unref();
+    this.stopFolderWatch = stop;
+  }
+
   reset() {
+    this.stopFolderWatch?.();
     ++this.account;
     this.lastPlans = [];
     this.status = { state: "idle", tracks: 0, playlists: 0, sources: [], message: "" };
@@ -378,6 +427,7 @@ export class NativeSync {
       check();
     }
     this.lastPlans = plans;
+    if (result?.customFolderLinked) this.stopFolderWatch?.();
     const folders = result?.folders ?? result?.playlists ?? 0;
     const grouped = result && folders > result.playlists;
     if (result) console.log("libraryReady folders=" + folders + " tracks=" + result.tracks);
@@ -387,7 +437,9 @@ export class NativeSync {
       playlists: result?.playlists ?? 0,
       folders,
       tracks: result?.tracks ?? 0,
+      ...(typeof result?.customFolderLinked === "boolean" && { customFolderLinked: result.customFolderLinked }),
       message: !result ? "Selection saved locally. Use the installed player to update Music → Custom."
+        : result.customFolderLinked === false ? "Choose the Spirit Sync folder once in Music → Custom."
         : grouped ? (result.changed ? `${folders} folders ready. In Custom, click Refresh Folders, then choose a folder.`
           : `Music → Custom is up to date · ${folders} folders.`)
         : result.changed ? "In Music → Custom, click Refresh Folders, then choose a folder."

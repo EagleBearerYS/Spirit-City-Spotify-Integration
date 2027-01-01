@@ -276,6 +276,8 @@ export function createBridge(config: AppConfig, spotify = new SpotifyClient(conf
       const auth = await authStatus();
       const playback = auth.authorizationReady ? await player.status() : null;
       res.json({ ...auth, signInOutcome: auth.authorizationReady ? undefined : signIn.outcome(),
+        customFolderLinked: !nowPlaying && auth.authorizationReady && native.current.state === "ready"
+          ? native.current.customFolderLinked : undefined,
         playback: nowPlaying ? toNowPlaying(playback) : playback });
     } catch (error) {
       // While changing accounts an older, revoked grant may still be on disk.
@@ -321,7 +323,7 @@ export function createBridge(config: AppConfig, spotify = new SpotifyClient(conf
   });
 
   app.get("/api/native-library", (_req, res) => { res.json(native.current); });
-  app.use(["/api/native-export", "/api/import-tracks", "/api/native-library/refresh", "/api/native-library/pin"], async (_req, res, next) => {
+  app.use(["/api/native-export", "/api/import-tracks", "/api/native-library"], async (_req, res, next) => {
     const auth = await authStatus();
     if (!auth.authorizationReady) {
       res.status(auth.connected ? 403 : 401).json({
@@ -333,7 +335,25 @@ export function createBridge(config: AppConfig, spotify = new SpotifyClient(conf
     next();
   });
   app.get("/api/native-export/selection", async (_req, res) => {
-    res.json(await nativeExportStore.read());
+    const selection = await nativeExportStore.read();
+    const { state, tracks, customFolderLinked } = native.current;
+    if (selection.configured && state === "updating") res.json({ ...selection, customFolderPending: true });
+    else res.json(state === "ready" && tracks > 0 ? { ...selection, customFolderLinked } : selection);
+  });
+  // The installation path can contain a Windows username. Send it only to the
+  // local player's folder dialog. Never return the user's current music path.
+  app.post("/api/native-library/folder", (req, res) => {
+    if (req.get("origin") !== baseUrl()) {
+      res.status(403).json({ error: "Open Spirit Sync on this PC to copy the folder." });
+      return;
+    }
+    const { state, tracks, customFolderLinked } = native.current;
+    if (!writer?.customFolder || state !== "ready" || tracks < 1 || customFolderLinked !== false) {
+      res.status(409).json({ error: "Refresh Music → Custom to check the folder again." });
+      return;
+    }
+    try { native.watchFolder(); } catch { /* Folder setup also works without detection. */ }
+    res.json({ folder: writer.customFolder });
   });
   app.post("/api/native-library/refresh", async (_req, res) => {
     music.clear();

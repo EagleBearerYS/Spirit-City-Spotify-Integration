@@ -1019,6 +1019,12 @@ try
     Check(CustomMusicSave.Read(ascii) == "C:/Music/" && ascii.AsSpan().EndsWith("None\0\0\0\0\0"u8),
         "Switching to ASCII preserves the following save fields");
     Check(CustomMusicSave.Read(wide[..^22]) == null, "Truncated property cannot be seeded");
+    if (OperatingSystem.IsWindows()) CustomLinkChecks.Run(work, empty, Check);
+    if (args is ["--check-custom-link"])
+    {
+        Console.WriteLine($"{passed} checks passed.");
+        return;
+    }
 
     var repeated = new ImportTrack("Song <1>", "雨", "spotify:track:t1", 218543, 0);
     var second = repeated with { Title = "Track / two", Uri = "spotify:track:t2", ContextPosition = 1 };

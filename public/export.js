@@ -2,12 +2,17 @@ import { $, api, caption, collectionArtwork, el } from "./music-ui.js";
 import { linkToSpotify } from "./spotify-links.js";
 import { estimateSelection, foldersForList, MAX_TRACKS, MAX_SOURCES, SONGS_PER_FOLDER } from "./export-budget.js";
 import { watchLibrary } from "./library-progress.js";
+import { folderLink } from "./custom-folder.js";
 
 const chosen = new Set();
 const options = new Map();
 let automatic, saved, library, busy, selectedOnly = false;
 let nextPage, fetching, loadFailed, suggestedLimit, inputTimer;
 let stopWatching;
+const linkFolder = folderLink();
+linkFolder.hidden = true;
+linkFolder.setAttribute("aria-describedby", "exportStatus");
+$("exportStatus").before(linkFolder);
 linkToSpotify($("spotifyAttribution"), "spotify:liked", "Liked Songs");
 
 function showGuide(open) {
@@ -28,6 +33,18 @@ document.addEventListener("keydown", event => {
 
 // The same page opens standalone for setup or inside the live playlist.
 const manager = window.frameElement?.id === "customManager" ? window.frameElement : null;
+// In the player, reuse its normal status updates. The standalone manager
+// checks locally when the listener switches back from the game's picker.
+(manager ? document : window).addEventListener(manager ? "custom-linked" : "focus", async () => {
+  if (linkFolder.hidden || busy) return;
+  try {
+    const state = await api("/api/native-library");
+    if (!linkFolder.hidden && !busy && state.state === "ready" && state.customFolderLinked === true) {
+      library = state;
+      showLibrary();
+    }
+  } catch { /* Keep the manual setup instructions available. */ }
+});
 if (manager) {
   document.body.classList.add("in-player");
   const close = event => {
@@ -224,6 +241,8 @@ function update(message, error = false) {
   const counts = [...chosen].map(id => options.get(id)?.option.trackCount);
   const budget = estimateSelection(counts, limit);
   const confirmed = !dirty && !automatic && library.state === "ready" && library.folders > 0;
+  linkFolder.hidden = busy || dirty || error || invalid || library.state !== "ready" ||
+    !(library.tracks > 0) || library.customFolderLinked !== false;
   let folders = 0, numbered = false, allNumbered = true;
   for (const [id, { option, row }] of options) {
     const subset = row.lastElementChild;

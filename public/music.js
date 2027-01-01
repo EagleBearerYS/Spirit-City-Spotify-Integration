@@ -50,6 +50,10 @@ const player = new Transport(
     }
     setAuthorized(true);
     if (!authorized) return;
+    if (status.customFolderLinked === true) {
+      catalog.pins.folderLinked();
+      if ($("customDialog").open) $("customManager").contentDocument?.dispatchEvent(new Event("custom-linked"));
+    }
     picker.observe(status.playback);
   },
   handleError,
@@ -82,6 +86,7 @@ function setAuthorized(ready, outcome = signInOutcome, stored = savedLogin) {
     savedLogin = stored;
     if ($("customDialog").open) $("customDialog").close();
     if ($("jumpDialog").open) $("jumpDialog").close();
+    $("folderDialog")?.close();
     if (openPanel) showPanel(null);
     const missing = config?.hasClientId === false;
     const canSetup = setup.show(config);

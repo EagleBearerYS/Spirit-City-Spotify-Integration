@@ -599,6 +599,97 @@ test("normal web and native requests use one player queue with ownership timesta
 });
 
 
+test("first-time Custom help returns only the generated folder, on demand and on this origin", async t => {
+  let linked = false, pause;
+  const writer = async () => {
+    if (pause) {
+      pause.started.resolve();
+      await pause.finish.promise;
+    }
+    return { changed:false, playlists:1, folders:2, tracks:2, customFolderLinked:linked };
+  };
+  writer.customFolder = String.raw`C:\My Games\SpiritSync\CustomAudio\Spotify`;
+  const { get, post, local, config, calls } = await start(t, { writer });
+  const target = "/api/native-library/folder";
+  assert.equal((await post(target)).status, 409);
+  const pin = await (await post("/api/native-library/pin", {source:"spotify:liked"})).json();
+  assert.equal(pin.library.customFolderLinked, false);
+  assert.match(pin.library.message, /Choose the Spirit Sync folder once/);
+  assert.equal((await readFile(config.nativeExportPath, "utf8")).includes("customFolder"), false);
+  for (const api of ["/api/native-library", "/api/native-export/selection", "/api/native-export?first=1"]) {
+    const data = await (await get(api)).json();
+    assert.equal((data.library ?? data).customFolderLinked, false);
+    assert.equal(JSON.stringify(data).includes("My Games"), false);
+  }
+  assert.equal((await get(target)).status, 404);
+  assert.equal((await local(target, { "content-type":"application/json" }, "POST", "{}")).status, 403);
+  assert.equal((await post(target, {}, {origin:"https://example.org"})).status, 403);
+  const reply = await post(target, { folder:"C:\\unrelated" });
+  assert.equal(reply.status, 200);
+  assert.equal(reply.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await reply.json(), {folder:writer.customFolder});
+  linked = true;
+  pause = { started: Promise.withResolvers(), finish: Promise.withResolvers() };
+  const refresh = post("/api/native-library/refresh");
+  await pause.started.promise;
+  try {
+    const selection = await (await get("/api/native-export/selection")).json();
+    assert.equal(selection.customFolderPending, true);
+    assert.equal("customFolderLinked" in selection, false);
+    assert.equal((await post(target)).status, 409);
+  } finally { pause.finish.resolve(); pause = null; }
+  const status = await (await refresh).json();
+  assert.equal(status.customFolderLinked, true);
+  assert.doesNotMatch(status.message, /Choose the Spirit Sync folder/);
+  assert.equal((await post(target)).status, 409);
+  linked = undefined; // A standalone writer does not know the game's setting.
+  await post("/api/native-library/refresh");
+  assert.equal("customFolderLinked" in await (await get("/api/native-export/selection")).json(), false);
+  assert.equal((await post(target)).status, 409);
+  assert.equal(calls.some(c => c.init.method && c.init.method !== "GET"), false);
+  await post("/logout");
+  assert.equal((await post(target)).status, 401);
+});
+
+test("Custom detects a one-time folder link without refreshing or leaking a previous session", async t => {
+  const checks = [];
+  let stopped = 0, writes = 0;
+  const writer = async () => {
+    writes++;
+    return { changed: false, playlists: 1, tracks: 2, customFolderLinked: false };
+  };
+  writer.customFolder = "local-folder";
+  writer.clear = async () => {};
+  writer.watchFolder = linked => { checks.push(linked); return () => { stopped++; }; };
+  const { post, get, calls } = await start(t, { writer });
+  const target = "/api/native-library/folder";
+  await post("/api/native-library/pin", { source:"spotify:liked" });
+  assert.equal(checks.length, 0);
+  const before = calls.length;
+  await post(target);
+  await post(target);
+  assert.equal(stopped, 1);
+  checks[0]();
+  assert.equal((await (await get("/api/native-library")).json()).customFolderLinked, false);
+  checks[1]();
+  assert.equal(stopped, 2);
+  assert.equal(writes, 1);
+  assert.equal(calls.length, before);
+  assert.equal((await (await get("/api/native-export/selection")).json()).customFolderLinked, true);
+  assert.equal((await post(target)).status, 409);
+  const status = await (await get("/api/status")).json();
+  assert.equal(status.customFolderLinked, true);
+  assert.equal(JSON.stringify(status).includes("local-folder"), false);
+  assert.equal("customFolderLinked" in await (await get("/api/now-playing")).json(), false);
+  await post("/api/native-library/refresh");
+  await post(target);
+  await post("/logout");
+  assert.equal(stopped, 3);
+  checks[2]();
+  assert.equal("customFolderLinked" in await (await get("/api/native-library")).json(), false);
+  assert.equal("customFolderLinked" in await (await get("/api/status")).json(), false);
+});
+
 test("concurrent pins keep existing selections, fetch only new metadata and remain manageable outside the playlist list", async t => {
   const writes = [];
   const { post, get, calls } = await start(t, {

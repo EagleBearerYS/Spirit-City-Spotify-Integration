@@ -61,7 +61,15 @@ Click the device name in Spirit Sync. Choose your PC to transfer the current ses
 
 **Automatic** tries an accessible current playlist or album, the queue and then Liked Songs. It can include Liked Songs and up to three more library playlists. Pick the generated **Spotify** folder for Liked Songs. Spirit City’s built-in Liked songs list is separate.
 
-Open a collection in Spirit Sync and choose **Pin to Custom** to keep it. **Manage Music → Custom** lets you adjust the selection, set the number of songs per list or return to Automatic. When the update finishes, click **Refresh Folders** in Custom and reselect the tile.
+Open a collection in Spirit Sync and choose **Pin to Custom** to keep it. The live player works without any folder setup.
+
+**If you see Link folder**, Spirit City hasn't selected the Spirit Sync folder. The game uses one Custom folder at a time. If you already use a personal folder, note its location so you can switch back. Your music files stay where they are.
+
+1. Choose **Link folder → Copy folder** in Spirit Sync.
+2. Open **Music → Custom → Select Custom Folder**. It's the first button above the playlists, with a down arrow.
+3. Paste into the **Folder** box and click **Select Folder**. You only need to do this once.
+
+For later changes, use **Refresh Folders** in Custom and reselect the tile. **Manage Music → Custom** lets you adjust the selection, set the number of songs per list or return to Automatic.
 
 ![Pinned playlists inside Spirit City, with their covers, song names and the native player](images/pinned.jpg)
 
@@ -97,7 +105,8 @@ The initial launcher stays at `SpiritCityBackup.exe`. After a Steam update the l
 ## Playback troubleshooting
 
 - **No music** — verify the selected Spotify device and volume. A built-in Spirit City playlist can pause Spotify. Select a Custom song or play from Spirit Sync.
-- **Empty Custom list** — wait for sync, refresh folders and select the playlist again. If you have a personal folder or no recognized game save, you can choose `SpiritSync\CustomAudio\Spotify` in the game folder once. Keep your original path if you plan to switch back.
+- **Empty Custom list** — wait for sync and look for [Link folder](#custom-playlists) in Spirit Sync. If you need to browse manually, select `SpiritSync\CustomAudio\Spotify` inside the game folder. Use **Refresh Folders** and select the generated playlist again.
+- **Game folder path too long** — keep using the live player. To use Custom, move Spirit City to a shorter library path through Steam’s Storage settings, then run setup again. Long paths leave less space for song titles in the native bar.
 - **Missing playlist tracks** — Spotify controls access. Try the collection’s Play button. If a refresh fails or Spotify limits requests, the last working folders stay in place.
 - **Connection problem** — while the game runs, check [bridge health](http://127.0.0.1:8012/api/health) and the most recent `SpiritSync\spirit-sync.log`. Check for another service using port 8012. If you change `PORT`, update Spotify’s registered redirect URI and any custom external URL.
 - **Title mismatch** — the native bar follows the selected Custom row. A selection made in Spotify or the web player updates the live view. Selecting a new native row returns control to Custom.

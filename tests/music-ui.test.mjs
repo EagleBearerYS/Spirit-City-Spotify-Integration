@@ -356,6 +356,39 @@ test("automatic Liked Songs stays pinnable and explicit playlist pins link to th
   assert.deepEqual(errors, []);
 });
 
+test("pins are usable during startup and show folder help as soon as the writer finishes", async t => {
+  const source = "spotify:liked";
+  let reads = 0;
+  transportFixture(t, async path => {
+    if (path.endsWith("/selection")) {
+      return Response.json({ configured: true, sources: [source], customFolderPending: true });
+    }
+    assert.equal(path, "/api/native-library");
+    return Response.json(++reads === 1 ? { state: "updating" } :
+      { state: "ready", customFolderLinked: false, tracks: 4 });
+  });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pins = new CustomPins(assert.fail);
+  const host = pins.control({ source, name: "Liked Songs" });
+  await pins.refresh();
+  assert.equal(host.firstElementChild.href, "/native-export");
+  assert.equal(host.children.length, 1);
+  for (const ms of [350, 500, 5000]) {
+    t.mock.timers.tick(ms);
+    await nextTurn();
+  }
+  assert.equal(reads, 2);
+  assert.equal(host.children[1].id, "linkCustomFolder");
+  assert.ok(!host.firstElementChild.title);
+  assert.match(host.firstElementChild["aria-label"], /Manage Music/);
+  pins.folderLinked();
+  assert.equal(host.children.length, 1);
+  const action = host.firstElementChild;
+  assert.match(action.title, /Manage Music/);
+  pins.folderLinked();
+  assert.equal(host.firstElementChild, action);
+});
+
 test("Custom reports a cap only on a pinned list larger than its per-list limit", async t => {
   const large = { source: "spotify:liked", name: "Liked Songs", total: 5000 };
   const { errors } = transportFixture(t, async path => {

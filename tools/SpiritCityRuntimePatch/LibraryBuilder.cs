@@ -8,16 +8,23 @@ static partial class LibraryBuilder
     private const string GenericName = "Spotify";
     private const int GenericSlots = 12;
 
-    public static async Task<int> RunAsync(bool clear = false)
+    public static async Task<int> RunAsync(bool clear = false, bool checkOnly = false)
     {
         try
         {
             var lists = await JsonSerializer.DeserializeAsync<List<ImportPlaylist>>(
                 Console.OpenStandardInput(), NativeLibrary.Json) ?? throw new InvalidDataException("Missing library.");
             var root = Path.Combine(AppContext.BaseDirectory, "CustomAudio");
-            var result = Publish(root, lists, clear);
+            // A status check never opens the game, creates a directory or changes the library.
+            var result = WriterReply(checkOnly ? new(false, 0, 0, Folders: 0) : Publish(root, lists, clear), root, clear);
             Console.WriteLine(JsonSerializer.Serialize(result, NativeLibrary.Json));
             return 0;
+        }
+        catch (PathTooLongException)
+        {
+            // Let the player explain the fix without returning the user's path.
+            Console.Error.WriteLine("The game folder path is too long for Custom audio.");
+            return 206; // Windows ERROR_FILENAME_EXCED_RANGE
         }
         catch (Exception ex)
         {
@@ -26,7 +33,18 @@ static partial class LibraryBuilder
         }
     }
 
-    internal sealed record Result(bool Changed, int Playlists, int Tracks, bool Generic = false, int Folders = 1);
+    internal sealed record Result(bool Changed, int Playlists, int Tracks, bool Generic = false, int Folders = 1)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? CustomFolderLinked { get; init; }
+    }
+
+    internal static Result WriterReply(Result result, string audioRoot, bool clear)
+    {
+        if (clear || Environment.GetEnvironmentVariable(CustomMusicSave.StatusPathVariable) is not { Length: > 0 } path)
+            return result;
+        return result with { CustomFolderLinked = CustomMusicSave.IsLinked(path, Path.Combine(audioRoot, "Spotify")) };
+    }
 
     internal static Result Publish(string audioRoot, List<ImportPlaylist> lists, bool clear = false)
     {
@@ -196,7 +214,7 @@ static partial class LibraryBuilder
             var names = AllocateFolders(list, labels, root, folders);
             // Use a common budget so a song keeps its filename when it moves to another page.
             var labelBudget = Math.Min(110, 240 - names.Max(name => Path.Combine(root, name).Length) - NativeOrder.Width - 5);
-            if (labelBudget < 12) throw new InvalidDataException("The game folder path is too long for Custom audio.");
+            if (labelBudget < 12) throw new PathTooLongException();
             var tracks = new List<NativeTrack>(list.Tracks.Count);
             foreach (var track in list.Tracks)
             {

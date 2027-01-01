@@ -1,6 +1,6 @@
 // Exercise the installed Windows writer in an isolated, temporary copy. Expects
 // a built release, never a live game folder. Supply --full for 5,000 native rows.
-import { copyFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -121,6 +121,21 @@ try {
     return value;
   }
   const list = {name: "Library · 日本語", source:"spotify:playlist:stress", tracks:[track(0), track(1)]};
+  // Exercise the real path limit independently of the checkout location. The
+  // same root has room for a short collection, but not its numbered parts.
+  const deep = path.join(tmp, "d".repeat(178 - tmp.length - 1));
+  await mkdir(deep);
+  await copyFile(path.join(pkg, "bin", exe), path.join(deep, exe));
+  const nested = installedWriter(deep);
+  const prior = path.join(deep, "CustomAudio", "Spotify", "manifest.json");
+  await nested([{...list, name:"A"}]);
+  const bytes = await readFile(prior);
+  await assert.rejects(nested([{...list, name:"Long play", tracks:Array.from({length:101}, (_,i)=>track(i))}]),
+    error => error instanceof LibraryUnavailable && /path is too long.*live player/i.test(error.message)
+      && !error.message.includes(tmp));
+  assert.deepEqual(await readFile(prior), bytes);
+  assert.equal((await nested([])).tracks, 2);
+  console.log("PASS overlong Custom path reports recovery and keeps the existing library");
   await phase("coldMs", [list]);
   const sample = file((await inspect([list])).rows[0]);
   // The largest case represents over 14 GB of silence. On FAT/exFAT use

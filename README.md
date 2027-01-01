@@ -15,7 +15,7 @@ Control Spotify from **Spirit City: Lofi Sessions** on Steam for Windows. Search
 
 ![Spirit City’s Custom view showing pinned playlists with individual covers, a selected track and its title and artist in the bottom bar](docs/images/pinned.jpg)
 
-Choose **Pin to Custom** on a playlist, then **Refresh Folders** in Custom. [Manage pinned playlists](docs/guide.md#custom-playlists)
+Choose **Pin to Custom** on a playlist. If you see **Link folder**, follow the one-time instructions. After that, use **Refresh Folders** in Custom. [Manage pinned playlists](docs/guide.md#custom-playlists)
 
 </details>
 
@@ -36,7 +36,7 @@ The source build ships without a Spotify registration. If you see **Set up Spiri
 | **Music → Custom** | Pick a generated playlist and use Spirit City’s bottom bar for play, pause, skips, volume, shuffle and loop. |
 | **External → Spirit Sync** | Search Spotify, browse playlists and albums, or jump to a song in a long list with **Ctrl+G**. |
 | **Device name** | Choose where to listen. Select your computer to move an existing phone session to desktop. |
-| **Pin to Custom** | Keep a playlist in the native player. Use **Refresh Folders** in Custom to see changes during the same session. |
+| **Pin to Custom** | Keep a playlist in the native player. [Link the folder once if prompted](docs/guide.md#custom-playlists), then use **Refresh Folders** to see changes. |
 
 Spotify plays the audio. Spirit Sync gives the native player silent placeholders with song titles, artists and artwork. The bottom bar follows the selected Custom row. The live player shows what Spotify is actually playing.
 

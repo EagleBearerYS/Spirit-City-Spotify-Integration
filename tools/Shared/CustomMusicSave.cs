@@ -4,6 +4,8 @@ using System.Text;
 // the same FString decoder. A missing or malformed property is different from a valid empty one.
 static class CustomMusicSave
 {
+    internal const string StatusPathVariable = "SPIRIT_SYNC_CUSTOM_SAVE_PATH";
+    internal const string FileName = "SCLS_CustomMusic.sav";
     private static readonly Encoding Wide = new UnicodeEncoding(false, false, true);
     private readonly record struct Field(int SizeAt, int LengthAt, int Bytes, bool IsWide)
     {
@@ -69,6 +71,60 @@ static class CustomMusicSave
     internal static bool Same(string? left, string? right) =>
         Normalize(left) is string path && path.Equals(Normalize(right), StringComparison.OrdinalIgnoreCase);
 
+    // Walk from the drive down so a junction above Saved or CustomAudio
+    // cannot redirect the launcher or writer to another profile or library.
+    internal static bool IsLocalPath(string path, bool allowMissing = true)
+    {
+        try
+        {
+            if (!Path.IsPathFullyQualified(path) || Path.GetPathRoot(path) is not { Length: 3 } drive ||
+                !char.IsAsciiLetter(drive[0]) || path.AsSpan(2).Contains(':') ||
+                new DriveInfo(drive).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
+                return false;
+            var current = drive;
+            foreach (var part in Path.GetFullPath(path)[3..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                current = Path.Combine(current, part);
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return false;
+            }
+            return true;
+        }
+        // A new profile may not have a Saved directory until the first launch.
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return allowMissing; }
+        catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException
+            or UnauthorizedAccessException or System.Security.SecurityException)
+        { return false; }
+    }
+
+    // Never use the bridge's status hint for seeding. A missing, incomplete or
+    // locked save simply means the player may need first-run folder instructions.
+    internal static bool IsLinked(string savePath, string root)
+    {
+        return savePath.Replace('/', '\\').EndsWith(@"\Saved\SaveGames\" + FileName, StringComparison.OrdinalIgnoreCase)
+            && ReadComplete(savePath) is { } buffer && Read(buffer) is string address
+            && Path.IsPathFullyQualified(address) && Same(address, root);
+    }
+
+    // Use the same bounded read for status and seeding. A property can still
+    // decode on its own while the remainder of the save is being written.
+    private static byte[]? ReadComplete(string savePath)
+    {
+        try
+        {
+            if (!IsLocalPath(savePath, allowMissing: false)) return null;
+            using var input = File.Open(savePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var length = input.Length;
+            if (length is <= 0 or > 1024 * 1024) return null;
+            var buffer = new byte[length];
+            input.ReadExactly(buffer);
+            return input.Length == buffer.Length && buffer.AsSpan().StartsWith("GVAS"u8)
+                && buffer.AsSpan().EndsWith("None\0\0\0\0\0"u8) ? buffer : null;
+        }
+        catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException
+            or UnauthorizedAccessException or System.Security.SecurityException)
+        { return null; }
+    }
+
     internal static bool CanSeed(string current, string managedRoot)
     {
         if (string.IsNullOrWhiteSpace(current)) return true;
@@ -89,10 +145,8 @@ static class CustomMusicSave
 
     internal static bool Seed(string savePath, string root)
     {
-        if (!Directory.Exists(root) || !File.Exists(savePath)) return false;
-        if ((File.GetAttributes(savePath) & FileAttributes.ReparsePoint) != 0 ||
-            (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0) return false;
-        var original = File.ReadAllBytes(savePath);
+        if (!IsLocalPath(root, allowMissing: false) || !Directory.Exists(root)
+            || ReadComplete(savePath) is not { } original) return false;
         var current = Read(original);
         if (current is null || !CanSeed(current, root)) return false;
         if (Same(current, root)) return true;
@@ -104,7 +158,7 @@ static class CustomMusicSave
         try
         {
             File.WriteAllBytes(temp, updated);
-            if (!File.ReadAllBytes(savePath).AsSpan().SequenceEqual(original)) return false;
+            if (ReadComplete(savePath) is not { } latest || !latest.AsSpan().SequenceEqual(original)) return false;
             File.Move(temp, savePath, overwrite: true);
             return true;
         }

@@ -25,6 +25,7 @@ using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowA
 using var journal = SessionLog.Open(bridgeRoot);
 Process? server = null;
 Process? watcher = null;
+GameProfile? profile = null;
 var debugPort = 0;
 string? bridgeUrl = null;
 string? pendingBridge = null;
@@ -36,6 +37,7 @@ try
     try
     {
         StopOrphanedRuntimePatchers();
+        profile = GameProfile.Resolve(options, File.Exists(runtime));
         var port = ReadPort(envPath);
         var endpoint = $"http://127.0.0.1:{port}";
         if (await StartBridgeAsync(endpoint, port)) bridgeUrl = endpoint;
@@ -48,13 +50,9 @@ try
         if (!options.NoCefWatch) debugPort = DebugPort(options.CefDebugPort);
         // Only seed a verified setup before launch. A late bridge must never
         // rewrite the game's Custom save while Spirit City may be using it.
-        if (bridgeUrl != null && !options.NoRuntimePatch && File.Exists(runtime))
+        if (bridgeUrl != null && profile is { Alternate: false } && File.Exists(runtime))
         {
-            var save = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "SpiritCity", "Saved", "SaveGames", "SCLS_CustomMusic.sav");
-            if (!Directory.Exists(Path.Combine(bridgeRoot, "CustomAudio", ".spotify-previous")))
-                Directory.CreateDirectory(proxy);
-            journal.Write(CustomMusicSave.Seed(save, proxy)
+            journal.Write(profile.SeedDefault(proxy)
                 ? "Music > Custom is linked." : "Kept existing Custom settings. Use External or import the Spotify folder.");
         }
     }
@@ -84,6 +82,7 @@ try
                 foreach (var value in new[] { "watch", $"--pid={game.Id}", "--until-game-exit", "--duration-sec=43200",
                     $"--url={webUrl}", $"--bridge-url={bridgeUrl}", $"--spotify-proxy-folder={proxy}" })
                     info.ArgumentList.Add(value);
+                if (GameProfile.WatchArgument(profile) is string argument) info.ArgumentList.Add(argument);
                 watcher = journal.Start(info, "Native", line =>
                 {
                     if (line.StartsWith("nativeSignal=", StringComparison.Ordinal))
@@ -137,6 +136,7 @@ async Task<bool> StartBridgeAsync(string endpoint, int port)
     info.Environment["SPIRIT_SYNC_ENV_PATH"] = envPath;
     info.Environment["TOKEN_STORE_PATH"] = Path.Combine(bridgeRoot, ".spotify-tokens.json");
     info.Environment["SPIRIT_SYNC_NATIVE_EXPORT_PATH"] = Path.Combine(bridgeRoot, ".spirit-sync-native-export.json");
+    GameProfile.ConfigureBridge(info.Environment, profile);
     info.Environment["SPIRIT_SYNC_OWNER_PID"] = Environment.ProcessId.ToString();
     info.Environment["PORT"] = port.ToString();
     server = journal.Start(info, "Bridge");

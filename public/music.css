@@ -366,6 +366,62 @@ button:active:not(:disabled) { opacity: .8; }
 #confirmJump { padding: 8px 17px; justify-content: center; }
 .hero .play { width: 46px; height: 46px; font-size: 1.2rem; }
 .pin-control { flex: 0 0 auto; display: flex; }
+.pin-control.needs-folder { flex-direction: column; align-items: center; }
+.needs-folder .pin.pinned { padding-block: 2px; }
+#linkCustomFolder {
+  color: var(--mint);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-size: .9rem;
+  min-height: 22px;
+  justify-content: center;
+  flex-shrink: 0;
+  padding-inline: 4px;
+}
+#linkCustomFolder:hover { color: white; }
+#folderDialog {
+  width: min(490px, 96vw);
+  max-width: none;
+  max-height: 96vh;
+  overflow: auto;
+  padding: 12px 18px 17px;
+  color: var(--primary);
+  background: #1b2d30;
+  border: 1px solid #3b5456;
+  border-radius: 14px;
+}
+#folderDialog::backdrop { background: rgba(4,13,15,.8); }
+#folderDialog .panel-head { padding: 0; }
+#folderTitle { font-size: 1.2rem; margin: 0; }
+#closeFolder { margin-left: auto; font-size: 1.6rem; }
+.folder-path { display: flex; gap: 7px; margin: 10px 0 5px; }
+#customFolderPath {
+  flex: 1;
+  color: var(--mint);
+  background: var(--bg);
+  border: 1px solid #395556;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: .92rem;
+}
+#copyFolder { padding: 7px 12px; flex: none; }
+#copyFolder:focus-visible { outline-color: var(--ink); outline-offset: -4px; }
+#folderDialog ol { margin: 12px 0; padding-left: 1.45em; }
+#folderDialog li + li { margin-top: 6px; }
+#folderDialog li::marker { color: var(--mint); font-weight: 700; }
+#folderDialog p { color: #bed1d1; font-size: .91rem; }
+#folderDialog #folderStatus { color: var(--mint); }
+@media (max-height: 400px) {
+  .needs-folder .pin.pinned { padding-block: 0; }
+  .needs-folder #linkCustomFolder { min-height: 20px; }
+}
+@media (max-height: 285px) {
+  #folderDialog { padding: 4px 10px 8px; line-height: 1.27; }
+  #folderDialog ol { font-size: .93rem; margin: 7px 0; }
+  #folderDialog li + li { margin-top: 4px; }
+  #copyFolder { padding: 6px 10px; }
+  .folder-path { margin-block: 4px; }
+}
 .pin {
   display: inline-flex;
   align-items: center;
