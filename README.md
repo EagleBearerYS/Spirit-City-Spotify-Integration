@@ -6,7 +6,9 @@ Control Spotify from **Spirit City: Lofi Sessions** on Steam for Windows. Search
 
 [Setup guide](docs/guide.md) · [Releases](https://github.com/EagleBearerYS/Spirit-Sync/releases) · [Report a bug](https://github.com/EagleBearerYS/Spirit-Sync/issues/new/choose) · [Privacy](PRIVACY.md)
 
-![Spirit Sync showing a playlist, artwork, track titles, Spotify Connect device and volume controls](docs/images/library.png)
+![Spirit Sync open inside Spirit City’s Music → External menu, with the room, playlist, device and controls visible](docs/images/in-game.jpg)
+
+[See the player up close](docs/images/library.png) · [Choose a device](docs/guide.md#choose-a-device) · [Use the game’s bottom bar](docs/guide.md#custom-playlists)
 
 ## Install and connect with 0.3.0
 

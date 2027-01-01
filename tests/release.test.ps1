@@ -44,6 +44,7 @@ finally { $zip.Dispose() }
 foreach ($name in 'SpiritSyncInstaller.exe','SpiritSyncUninstaller.exe','bin/node.exe','bin/NODE-LICENSE.txt',
     'bin/SpiritCity.exe','bin/SpiritCityRuntimePatch.exe','bin/runtime-files.txt','node_modules/express/package.json',
     'package-lock.json','package.json','LICENSE','public/notices.txt','public/ingame.html','public/music.js',
+    'docs/guide.md','docs/images/in-game.jpg','docs/images/library.png',
     'dist/server.js','dist/windowsSignIn.js','dist/localOnly.js','spirit-sync.env.example','README.md','SECURITY.md','PRIVACY.md') {
     if (-not $files.ContainsKey($name)) { throw "Missing release file: $name" }
 }

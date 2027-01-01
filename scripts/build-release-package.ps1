@@ -66,7 +66,7 @@ try {
         Publish-SpiritSyncBinary $repo $work $tool (Join-Path $stage "$tool.exe")
     }
     foreach ($name in 'README.md','LICENSE','THIRD_PARTY_NOTICES.md','.env.example','SECURITY.md','PRIVACY.md',
-        'CHANGELOG.md','docs\guide.md','docs\images\library.png',
+        'CHANGELOG.md','docs\guide.md','docs\images\in-game.jpg','docs\images\library.png',
         'docs\images\devices.png','docs\images\custom.png','docs\images\setup.png','docs\images\installer.png') {
         Assert-SpiritSyncChild $repo (Join-Path $repo $name)
         $file = Join-Path $stage $name
