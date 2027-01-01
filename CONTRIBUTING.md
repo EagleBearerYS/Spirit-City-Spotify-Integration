@@ -34,7 +34,22 @@ python tests/browser-package.py $package
 
 Use a new empty extraction folder each time. The installer and launcher tests create isolated fixtures. Add `-UpgradeFrom <previous-extracted-folder>` for a 0.2.x or newer installation. For 0.1.0, run `tests\legacy-upgrade.test.ps1 -Setup <new-setup> -LegacyRoot <old-extracted-folder>`. This test recreates the old layout without running its installer. Do not point any test at a live game folder.
 
-- Recreate the fictional player screenshots with `python tests/release-screenshots.py`.
+### Configured test builds
+
+The default build omits Spotify registration. For a private test, register `http://127.0.0.1:8012/auth/callback` on your app and confirm the test account has [access](https://developer.spotify.com/personal/documentation/web-api/concepts/user-management). A configured build lets the player sign in through Spotify without entering app settings. It cannot expand the app’s [access tier](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers).
+
+Set `SPIRIT_SYNC_PUBLISHER_CLIENT_ID` in the build process to the authorized app’s **public Client ID**. Anyone with the package can read this value. Never supply a client secret, refresh token or another app’s ID.
+
+```powershell
+.\scripts\build-release-package.ps1 -WithSpotifyApp
+.\tests\release.test.ps1 -WithSpotifyApp
+```
+
+Both outputs go to `artifacts\with-spotify-app\`. Run the same clean installation and browser tests against those outputs. The browser test checks that the player opens without a dashboard visit, settings edit or playback action. Keep personal builds out of public releases.
+
+### Final checks
+
+- Recreate the fictional player screenshots with `python tests/release-screenshots.py`. Capture the full game and Custom list separately in Spirit City with sample data.
 - Inspect setup layouts with `dotnet run --project tests/Setup.Tests -c Release -- artifacts\setup-preview`.
 - Test the real game only with a consenting account and a known audio output. Check the native bar, External view, device transfer, Steam repair and uninstall. Record which builds were tested.
 - Review the Git diff and both artifacts for credentials, machine-specific data and unintended files. Verify hashes against the draft assets. Keep the version marked as a preview until the candidate is approved for distribution.

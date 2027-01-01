@@ -14,6 +14,7 @@ if len(sys.argv) != 2:
     raise SystemExit("Pass the path to a complete extracted Windows package.")
 tests = Path(__file__).resolve().parent
 pkg = Path(sys.argv[1]).resolve()
+with_app = (pkg / "dist" / "spotify-client-id.txt").is_file()
 version = json.loads((pkg / "package.json").read_text(encoding="utf-8-sig"))["version"]
 if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z_.+-]{0,63}", version):
     raise SystemExit("Invalid package version.")
@@ -127,12 +128,29 @@ def exercise(origin, work):
                 page.wait_for_timeout(150)
 
         try:
-            page.goto(origin + "/")
-            page.wait_for_selector("#clientSetup")
-            opener("#openDashboard", "dashboard")
-            expect(page.locator("#redirectUri")).to_have_value(origin + "/auth/callback")
-            page.fill("#clientId", "a" * 32)
-            page.click("#saveClient")
+            if with_app:
+                page.goto(origin + "/spirit-sync")
+                page.wait_for_selector("#connect")
+                expect(page.locator("#clientSetup")).to_be_hidden()
+                assert not re.search(r"developer|client id|redirect uri", page.locator("#welcome").inner_text(), re.I)
+                assert not (work / "fixture.json").exists()
+                capture("sign-in")
+                opener("#connect", "login")
+                auth = ctx.new_page()
+                auth.goto(origin + "/login?from=game")
+                expect(auth.locator("h1")).to_have_text("Spotify connected")
+                auth.close()
+                page.wait_for_selector("#welcome", state="hidden")
+                assert not any(e["event"] == "dashboard-requested" for e in events())
+                assert (work / "fixture.env").read_bytes() == b"ClientID=\r\n"
+                print("PASS packaged app, one sign-in, no dashboard or settings edits")
+            else:
+                page.goto(origin + "/")
+                page.wait_for_selector("#clientSetup")
+                opener("#openDashboard", "dashboard")
+                expect(page.locator("#redirectUri")).to_have_value(origin + "/auth/callback")
+                page.fill("#clientId", "a" * 32)
+                page.click("#saveClient")
             page.wait_for_selector(".track")
             expect(page.locator("#deviceName")).to_have_text("Phone")
             expect(page.locator("#nowTitle")).to_have_text("Faded Polaroid")

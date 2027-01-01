@@ -66,6 +66,7 @@ class Fixture:
         self.speakers = []
         self.fail_transfer = False
         self.fail_opener = False
+        self.hold_login = False
         self.hold_logout = False
         self.missing = set()
         self.volume = 72
@@ -107,8 +108,11 @@ class Fixture:
                     self.posts.append((url.path, request.post_data_json))
                     if url.path == "/api/player/device" and self.fail_transfer:
                         return route.fulfill(status=409, json={"error": "That device just went offline."})
-                    if url.path in ("/api/open-dashboard", "/api/open-releases"):
+                    if url.path in ("/api/open-dashboard", "/api/open-releases", "/api/open-login"):
                         assert request.post_data_json == {}
+                        if url.path == "/api/open-login" and self.hold_login:
+                            self.pending_login = route
+                            return
                         if self.fail_opener:
                             return route.fulfill(status=409, json={"error": "Browser unavailable."})
                         return route.fulfill(json={"ok": True})
@@ -724,6 +728,8 @@ class Layout:
         page.wait_for_selector("#connect")
         assert page.locator("#clientSetup").is_hidden()
         self.check("login", "#connect #welcomePrivacy", "#welcome", True)
+        login = page.inner_text("#welcome")
+        assert "browser" in login and "automatically" in login and "Client ID" not in login
         self.privacy("login")
         self.fixture.configured = False
         # Only experimental playback asks for additional permissions. Check the
@@ -751,6 +757,104 @@ class Layout:
             assert self.fixture.posts[posted:] == [("/api/open-dashboard", {})] * 2
             assert page.locator("#clientSetup").is_visible() and page.url == ORIGIN + "/spirit-sync"
 
+    def sign_in(self):
+        if self.size not in ("320x240", "571x342"):
+            return
+        page, fixture = self.page, self.fixture
+        fixture.configured, fixture.mode, fixture.connected = True, "remote", False
+        posted = len(fixture.posts)
+        outcome, reads = None, 0
+
+        def status(route):
+            nonlocal reads
+            reads += 1
+            if outcome == "blocked":
+                return route.fulfill(status=412, json={"code": "spotify_invite_required", "error": "Invite required"})
+            if fixture.connected and not outcome:
+                return route.fallback()
+            return route.fulfill(json={"connected": fixture.connected, "authorizationReady": False,
+                                       "signInOutcome": outcome})
+
+        def observe(next_outcome, title, stored=False):
+            nonlocal outcome
+            outcome = next_outcome
+            with page.expect_response("**/api/status"):
+                page.clock.fast_forward(7000)
+            page.get_by_role("heading", name=title, exact=True).wait_for()
+            assert page.locator("#clientSetup").is_hidden() and page.locator("#search").evaluate("e => !!e.closest('[inert]')")
+            controls = "#welcomeTitle #welcomeText #connect #welcomePrivacy"
+            if stored:
+                controls += " #disconnect"
+            else:
+                assert page.locator("#disconnect").is_hidden()
+            self.check("sign-in-" + next_outcome, controls, "#welcome", next_outcome in ("pending", "blocked"))
+
+        page.clock.install()
+        page.route("**/api/status", status)
+        page.goto(ORIGIN + "/spirit-sync")
+        page.wait_for_selector("#connect")
+        assert len(fixture.posts) == posted
+        fixture.hold_login = True
+        with page.expect_request("**/api/open-login"):
+            page.click("#connect")
+        page.wait_for_selector("#connect:disabled")
+        assert "Opening" in page.inner_text("#connect")
+        page.evaluate("connect.click()")
+        fixture.hold_login = False
+        fixture.pending_login.fulfill(json={"ok": True})
+        page.wait_for_selector("#connect:enabled")
+        assert fixture.posts[posted:] == [("/api/open-login", {})]
+        observe("pending", "Finish signing in")
+        observe("cancelled", "Sign-in cancelled")
+        observe("expired", "Sign-in expired")
+        observe("permissions", "Allow Spotify access")
+        observe("failed", "Couldn’t connect")
+        observe("invite", "Invite needed")
+        assert "another account" in page.inner_text("#connect")
+        fixture.fail_opener = True
+        page.click("#connect")
+        page.wait_for_function("() => welcomeText.textContent.includes('/login?from=game')")
+        self.check("manual-login", "#welcomeTitle #welcomeText #connect #welcomePrivacy", "#welcome")
+        fixture.fail_opener = False
+        observe("pending", "Finish signing in")
+        fixture.connected = True
+        observe("blocked", "Invite needed", stored=True)
+        paused = reads
+        page.clock.fast_forward(60000)
+        page.click("#disconnect")
+        page.wait_for_selector("#cancelLogout:focus")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#logoutDialog", state="detached")
+        assert reads == paused, "A rejected grant kept polling"
+        page.click("#connect")
+        page.wait_for_selector("#connect:enabled")
+        # The old 412 can still arrive before the browser reaches /login.
+        with page.expect_response("**/api/status"):
+            page.clock.fast_forward(1800)
+        page.get_by_role("heading", name="Finish signing in").wait_for()
+        fixture.connected = False
+        observe("pending", "Finish signing in", stored=True)
+        fixture.connected = True
+        outcome = None
+        page.clock.fast_forward(2000)
+        page.wait_for_selector("#welcome", state="hidden")
+        page.wait_for_selector("#results .track")
+        assert fixture.posts[posted:] == [("/api/open-login", {})] * 3, "Sign-in must never start playback"
+        page.route("**/api/music/home?*", lambda route: route.fulfill(status=403, json={"error": "Playlist unavailable"}))
+        page.reload()
+        page.wait_for_selector("#results .track")
+        if self.size == "320x240":
+            page.click("#showLibrary")
+        page.get_by_role("button", name="Retry playlists").wait_for()
+        assert page.locator("#welcome").is_hidden(), "An ordinary playlist 403 must not block the account"
+        # A catalog request can also be the first to detect a revoked invite.
+        page.route("**/api/music/home?*", lambda route: route.fulfill(
+            status=412, json={"code": "spotify_invite_required", "error": "Invite required"}))
+        page.reload()
+        page.wait_for_selector("#disconnect")
+        page.clock.fast_forward(30000)
+        assert page.inner_text("#welcomeTitle") == "Invite needed"
+
 
 def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -770,7 +874,7 @@ def main():
             page.set_default_timeout(3500)
             page.on("pageerror", lambda error: fixture.errors.append(str(error)))
             layout = Layout(page, fixture, size)
-            for action in (layout.player, layout.manager, layout.logout, layout.setup):
+            for action in (layout.player, layout.manager, layout.logout, layout.setup, layout.sign_in):
                 try:
                     action()
                 except Exception as error:

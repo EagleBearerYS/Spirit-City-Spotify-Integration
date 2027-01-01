@@ -6,7 +6,7 @@ import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createBridge } from "../dist/app.js";
-import { SpotifyApiError } from "../dist/spotify.js";
+import { SpotifyApiError, SpotifyInviteRequired } from "../dist/spotify.js";
 
 const song = id => ({
   uri: "spotify:track:" + id, name: "Song " + id, duration_ms: 60000,
@@ -334,6 +334,65 @@ test("a game sign-in is single-use and returns to a quiet confirmation page", as
   assert.equal((await post("/logout")).status, 200);
   await check(await pending.callback("code=late"), "expired", /Start sign-in again/);
   assert.deepEqual(exchanges, ["attempt-code", "failure", "partial", "browser"]);
+});
+
+test("game sign-in reports pending, cancellation, invite and retry without exposing authorization data", async t => {
+  const { origin, get, post, spotify, calls } = await start(t, { tokens: null });
+  const status = async () => {
+    const result = await get("/api/status");
+    assert.equal(result.status, 200);
+    const body = await result.json();
+    assert.doesNotMatch(JSON.stringify(body), /spotify_state|verifier|private|token|code=/i);
+    return body;
+  };
+  const begin = async () => {
+    const login = await fetch(origin + "/login?from=game", { redirect: "manual" });
+    const cookie = login.headers.getSetCookie()[0].split(";")[0];
+    assert.equal((await status()).signInOutcome, "pending");
+    return async params => {
+      const response = await fetch(origin + "/auth/callback?state=" + cookie.split("=")[1] + "&" + params,
+        { redirect: "manual", headers: { cookie } });
+      return response.headers.get("location");
+    };
+  };
+  assert.equal((await status()).signInOutcome, undefined);
+  const older = await begin(), current = await begin();
+  await older("error=access_denied");
+  assert.equal((await status()).signInOutcome, "pending");
+  await current("error=access_denied");
+  assert.equal((await status()).signInOutcome, "cancelled");
+  spotify.exchangeCodeForTokens = async () => { throw new SpotifyInviteRequired(); };
+  const result = await (await begin())("code=private");
+  assert.equal(result, "/auth/result/invite?from=game");
+  const html = await (await get(result)).text();
+  assert.match(html, /Try another account/);
+  assert.doesNotMatch(html, /dashboard|Client ID|private|<script/i);
+  assert.equal((await status()).signInOutcome, "invite");
+  assert.equal((await status()).connected, false);
+  assert.equal(calls.length, 0);
+  spotify.exchangeCodeForTokens = async () => ({ ...ok, scope: "" });
+  await (await begin())("code=partial");
+  assert.equal((await status()).signInOutcome, "permissions");
+  spotify.exchangeCodeForTokens = async () => { spotify.getValidTokens = async () => ok; return ok; };
+  assert.equal(await (await begin())("code=valid"), "/auth/result/connected?from=game");
+  assert.equal((await status()).signInOutcome, undefined);
+  assert.equal((await status()).authorizationReady, true);
+  assert.ok(calls.every(call => !call.init.method || call.init.method === "GET"));
+  await post("/logout");
+  assert.equal((await status()).signInOutcome, undefined);
+});
+
+test("a revoked invitation stays distinct from playlist and device restrictions during reauthorization", async t => {
+  const { get, origin } = await start(t, { reply: () => { throw new SpotifyInviteRequired(); } });
+  for (const path of ["/api/status", "/api/player/devices", "/api/music/home"]) {
+    const reply = await get(path);
+    assert.equal(reply.status, 412, path);
+    assert.equal((await reply.json()).code, "spotify_invite_required");
+  }
+  await fetch(origin + "/login?from=game", { redirect: "manual" });
+  const session = await (await get("/api/status")).json();
+  assert.equal(session.signInOutcome, "pending");
+  assert.equal(session.authorizationReady, false);
 });
 
 test("default Connect mode never reads or exposes bearer credentials to local pages", async t => {

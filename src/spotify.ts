@@ -62,9 +62,27 @@ export class SpotifyClient {
       }),
     });
 
-    const payload = await readSpotifyResponse<TokenResponse>(response);
+    const payload = await readSpotifyResponse<TokenResponse>(response, "token");
     const tokens = toStoredTokens(payload);
     this.checkAccount(version);
+    const granted = new Set(tokens.scope.split(/\s+/));
+    // A partial grant or a rejected account must never replace a working sign-in.
+    if (!this.config.scopes.every(scope => granted.has(scope))) return tokens;
+
+    // Personal apps can complete OAuth before Spotify checks the account list.
+    // Verify one small, read-only library request before saving a new grant.
+    // This runs on interactive sign-in only, never on launch, refresh or playback.
+    try {
+      const check = await fetch("https://api.spotify.com/v1/me/playlists?limit=1", {
+        redirect: "error",
+        signal: AbortSignal.timeout(6000),
+        headers: { Authorization: "Bearer " + tokens.accessToken },
+      });
+      if (!check.ok) await readSpotifyResponse(check, "api");
+      else await check.body?.cancel();
+    } finally {
+      this.checkAccount(version);
+    }
     const next = ++this.accountVersion;
     this.refreshing = undefined;
     await this.saveCredentials(tokens);
@@ -131,7 +149,7 @@ export class SpotifyClient {
       }),
     });
 
-    const payload = await readSpotifyResponse<TokenResponse>(response);
+    const payload = await readSpotifyResponse<TokenResponse>(response, "token");
     const refreshed = toStoredTokens(
       payload,
       tokens.refreshToken,
@@ -190,10 +208,11 @@ export class SpotifyClient {
           this.blockedUntil = Math.max(this.blockedUntil, Date.now() + seconds * 1000);
           throw new SpotifyApiError(429, "Spotify is rate limiting requests.", seconds);
         }
-        const data = response.status === 204 ? null : await readSpotifyResponse<T>(response);
+        const data = response.status === 204 ? null : await readSpotifyResponse<T>(response, "api");
         if (account !== this.accountVersion) throw new SpotifyApiError(401, "Spotify session changed.");
         return { status: response.status, data };
       } catch (error) {
+        if (error instanceof SpotifyInviteRequired) this.checkAccount(account);
         // A transient failure loading a page can be retried safely. A play or a skip might
         // already have reached a device, so never repeat one after a transport failure.
         const transient = error instanceof TypeError ||
@@ -248,6 +267,18 @@ export class SpotifyApiError extends Error {
   }
 }
 
+// Spotify can grant OAuth consent before it checks a Personal app's user list.
+// Keep this separate from the ordinary 403s that trigger playlist and device fallbacks.
+export class SpotifyInviteRequired extends Error {
+  readonly code = "spotify_invite_required";
+  readonly status = 412;
+
+  constructor() {
+    super("This Spotify account needs an invite. Try the account you were invited with or ask the app owner to add you in Spotify’s User Management.");
+    this.name = "SpotifyInviteRequired";
+  }
+}
+
 function toStoredTokens(
   payload: TokenResponse,
   existingRefreshToken?: string,
@@ -275,7 +306,7 @@ function toStoredTokens(
   };
 }
 
-async function readSpotifyResponse<T>(response: Response): Promise<T> {
+async function readSpotifyResponse<T>(response: Response, source: "api" | "token"): Promise<T> {
   const text = await response.text();
   let payload: any = null;
 
@@ -283,15 +314,19 @@ async function readSpotifyResponse<T>(response: Response): Promise<T> {
     try {
       payload = JSON.parse(text);
     } catch {
-      if (response.ok) {
-        return null as T;
-      }
-
-      throw new SpotifyApiError(response.status, spotifyErrorMessage(response.status));
+      if (response.ok) return null as T;
+      // Spotify's registration error may be plain text instead of a JSON envelope.
     }
   }
 
   if (!response.ok) {
+    if (source === "api" && response.status === 403) {
+      const message = payload?.error?.message ?? text;
+      if (typeof message === "string" &&
+          /^Check settings on (?:https:\/\/)?developer\.spotify\.com\/dashboard, the user may not be registered\.$/.test(message.trim())) {
+        throw new SpotifyInviteRequired();
+      }
+    }
     if (payload?.error === "invalid_grant") throw new SpotifyApiError(401, "Reconnect Spotify to continue.");
     throw new SpotifyApiError(response.status, spotifyErrorMessage(response.status));
   }

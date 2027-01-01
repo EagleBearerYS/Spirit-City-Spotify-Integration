@@ -13,7 +13,7 @@ import {
   type NativeImportResult, type SpotifyRequestClient, type TrackReadProgress, readTracks, resolveNativeImportTracks,
 } from "./nativeImport.js";
 import { InputError } from "./playback.js";
-import { SpotifyApiError } from "./spotify.js";
+import { SpotifyApiError, SpotifyInviteRequired } from "./spotify.js";
 
 export class LibraryUnavailable extends Error {}
 export type BuildResult = { changed: boolean; playlists: number; folders?: number; tracks: number; generic?: boolean };
@@ -83,7 +83,7 @@ function progressMessage(progress: SyncProgress) {
 }
 
 function failureMessage(error: unknown) {
-  if (error instanceof LibraryUnavailable) return error.message;
+  if (error instanceof LibraryUnavailable || error instanceof SpotifyInviteRequired) return error.message;
   if ((error instanceof Error && error.name === "UnauthorizedError") ||
       (error instanceof SpotifyApiError && error.status === 401)) return "Sign in to Spotify, then refresh Custom.";
   if (error instanceof SpotifyApiError && error.status === 429) {

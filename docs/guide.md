@@ -24,16 +24,28 @@ Use one launch method at a time. Remove the Spirit Sync launch option when you d
 
 ## Connect Spotify
 
-The app owner needs Premium for the [Personal Web API tier](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers). Access to a particular integration depends on its registered app and [user list](https://developer.spotify.com/personal/documentation/web-api/concepts/user-management). Spirit Sync includes no shared credentials.
+Open Spotify Desktop and start Spirit City from Steam. For a configured installation, sign in on Spotify’s page in your usual browser. Check the account and permissions before continuing. If the browser doesn’t open, select **Music → External → Spirit Sync → Log in to Spotify**.
 
-1. Sign in to Spotify Desktop. Start Spirit City from Steam and open **Music → Web Music Player → External → Spirit Sync**.
-2. Click **Open Spotify Developer Dashboard**. Use the [dashboard](https://developer.spotify.com/dashboard) to open the Web API app you are authorized to use. For your own personal project, [Spotify’s app guide](https://developer.spotify.com/personal/documentation/web-api/concepts/apps) explains registration.
-3. Copy the **redirect URI** shown in the game into the app settings. Save it exactly. The default is `http://127.0.0.1:8012/auth/callback`. Spotify requires the numeric [loopback address](https://developer.spotify.com/personal/documentation/web-api/concepts/redirect_uri).
-4. Copy the **Client ID** from app settings. Paste it in Spirit Sync and choose **Save and log in to Spotify**. Check the account on Spotify’s consent page before approving. Return to the game after the confirmation.
+<img src="images/sign-in.png" alt="Spirit Sync’s first-run screen with a Log in to Spotify button" width="550">
+
+When you see **Spotify connected**, return to Spirit City. The library loads automatically. Signing in leaves playback and the current device alone. Use the device name to choose where to listen before you play anything.
+
+**Invite needed** means Spotify accepted your login but denied the app access to your account. Switch to the invited account or ask the app owner to check the exact Spotify email in [User Management](https://developer.spotify.com/personal/documentation/web-api/concepts/user-management). On the [Personal tier](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers), only the owner and five named users can connect. Keep account details out of public issues.
+
+<details>
+<summary>Set up Spirit Sync appears instead of a sign-in button</summary>
+
+This installation has no configured Spotify app. For an invited test, check that you received the configured build. Developers running their own personal project can follow [Spotify’s app guide](https://developer.spotify.com/personal/documentation/web-api/concepts/apps).
+
+1. Select **Open Spotify Developer Dashboard** and open your authorized Web API app.
+2. Add the **redirect URI** shown in the game and save. The default is `http://127.0.0.1:8012/auth/callback`. Use the numeric [loopback address](https://developer.spotify.com/personal/documentation/web-api/concepts/redirect_uri).
+3. Copy the app’s public **Client ID** into Spirit Sync and choose **Save and log in to Spotify**. Never paste a client secret.
 
 ![The setup screen and redirect URI](images/setup.png)
 
-If you see only **Log in to Spotify**, your Client ID is already configured. If your browser cannot finish setup, check the redirect address, app access and active Spotify account. For a mistaken Client ID, close the game, correct the existing Client ID line in `spirit-sync.env` in the game folder and relaunch.
+For a mistaken Client ID, close the game, correct the existing Client ID line in `spirit-sync.env` in the game folder and relaunch. A local Client ID takes priority over the one in the build.
+
+</details>
 
 ## Choose a device
 
@@ -51,7 +63,14 @@ Click the device name in Spirit Sync. Choose your PC to transfer the current ses
 
 Open a collection in Spirit Sync and choose **Pin to Custom** to keep it. **Manage Music → Custom** lets you adjust the selection, set the number of songs per list or return to Automatic. When the update finishes, click **Refresh Folders** in Custom and reselect the tile.
 
+![Pinned playlists inside Spirit City, with their covers, song names and the native player](images/pinned.jpg)
+
+<details>
+<summary>See the pin manager and song limit</summary>
+
 ![Managing pinned playlists and the number of songs shown in Custom](images/custom.png)
+
+</details>
 
 | Limit | What to expect |
 | --- | --- |
@@ -63,7 +82,7 @@ The game reads titles from filenames at scan time. A period appears as a middle 
 
 ## Steam updates and recovery
 
-The last game build used for live integration checks was **2.4.1, Steam build 27153197**. Future builds can change the External menu, Custom scanner or music save. Setup warns when it detects a different Steam build.
+The in-game screenshots and menu checks use **Steam build 27153197 (CL 2284)**. Future builds can change the External menu, Custom scanner or music save. Setup warns when it detects a different Steam build.
 
 | What happened | What to do |
 | --- | --- |

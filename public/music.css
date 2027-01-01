@@ -535,7 +535,12 @@ input[type="range"]::-moz-range-thumb { background: #eff9f6; border: none; width
 .welcome h1 { font-size: 1.8rem; letter-spacing: -.03em; }
 .welcome p { font-size: .96rem; color: #c2d7d6; max-width: 410px; overflow-wrap: anywhere; }
 .welcome p:empty { display: none; }
-#welcomePrivacy {
+#welcomeText { white-space: pre-line; text-wrap: balance; line-height: 1.45; }
+#connect { flex: none; gap: 8px; }
+#connect .icon { width: 1em; height: 1em; stroke-width: 2.5; }
+#connect:disabled { opacity: .8; }
+#connect:focus-visible { outline-color: var(--ink); outline-offset: -5px; }
+#welcomePrivacy, #disconnect {
   flex: none;
   min-height: 24px;
   padding: 0 6px;
@@ -544,7 +549,7 @@ input[type="range"]::-moz-range-thumb { background: #eff9f6; border: none; width
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-#welcomePrivacy:hover { color: var(--mint); }
+#welcomePrivacy:hover, #disconnect:hover { color: var(--mint); }
 @media (max-height: 400px) {
   #welcomePrivacy { position: absolute; top: 5px; right: 7px; }
 }
@@ -620,6 +625,9 @@ input[type="range"]::-moz-range-thumb { background: #eff9f6; border: none; width
   #clientSetup input, #saveClient { padding-block: 7px; }
 }
 @media (max-height: 285px) {
+  .welcome:not(.setup) { gap: 7px; }
+  .welcome:not(.setup) > img { width: 42px; height: 42px; }
+  .welcome:not(.setup) h1 { font-size: 1.55rem; }
   .welcome.setup { padding-block: 5px; gap: 3px; }
   .welcome.setup h1 { font-size: 1.26rem; }
   #clientSetup { row-gap: 2px; }

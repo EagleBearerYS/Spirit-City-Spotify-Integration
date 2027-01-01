@@ -9,6 +9,19 @@ import { openLogout } from "./logout.js";
 
 const embedded = location.pathname === "/spirit-sync" || location.pathname === "/ingame";
 let config, authorized, sdkStarted, openPanel;
+let signInOutcome = "idle", savedLogin = false, opening;
+const signInViews = {
+  idle: ["Connect Spotify", embedded
+    ? "Sign in through your browser.\nYour library will open here automatically."
+    : "Sign in to open your Spotify library in Spirit Sync.", "Log in to Spotify"],
+  pending: ["Finish signing in", "Continue in your browser.\nYour library will open here automatically.", "Reopen browser"],
+  cancelled: ["Sign-in cancelled", "You can connect Spotify whenever you’re ready.", "Log in to Spotify"],
+  expired: ["Sign-in expired", "Open a new sign-in page and finish in the latest browser tab.", "Sign in again"],
+  permissions: ["Allow Spotify access", "Sign in again and allow Spirit Sync to read your library and control playback.", "Review permissions"],
+  failed: ["Couldn’t connect", "Check your internet connection, then try signing in to Spotify again.", "Try again"],
+  invite: ["Invite needed", "This Spotify account hasn’t been invited.\nAsk the app owner for access.", "Use another account"],
+  manual: ["Open your browser", "Open " + location.origin + "/login?from=game in your browser on this PC.", "Try again"],
+};
 const setup = new ClientSetup(async () => {
   config = { ...config, hasClientId: true, canConfigureClient: false };
   setAuthorized(false);
@@ -22,7 +35,20 @@ const catalog = new Catalog(
 const player = new Transport(
   (uri, playing, context, blocked) => catalog.markPlaying(uri, playing, context, blocked),
   status => {
-    setAuthorized(status.connected && status.authorizationReady !== false);
+    // The browser may take a moment to reach /login. Don't replace a new
+    // attempt with the previous attempt's result during that handoff.
+    if ($("connect").disabled || (player.polling === false && !status.signInOutcome)) return;
+    if (!status.connected || status.authorizationReady === false) {
+      const next = status.signInOutcome || (status.connected ? "permissions" : "idle");
+      if (opening && Date.now() < opening.until &&
+          (next === "idle" || next === opening.previous && !!status.connected === savedLogin)) return;
+      opening = null;
+      // A denied saved login stays on disk while the browser tries another
+      // account. Keep logout available until the replacement succeeds.
+      setAuthorized(false, next, !!status.connected || (savedLogin && !!status.signInOutcome));
+      return;
+    }
+    setAuthorized(true);
     if (!authorized) return;
     picker.observe(status.playback);
   },
@@ -34,14 +60,17 @@ setupCustomDialog(() => showPanel(null), () => catalog.pins.refresh());
 setupSongJump(catalog, () => showPanel(null));
 
 function handleError(error) {
-  if (error.loginRequired) setAuthorized(false);
-  else if (error.status === 409) {
+  // Parallel catalog and device reads may finish after /api/status.
+  if (error.loginRequired) {
+    if (error.inviteRequired && !player.loginPending && !opening) setAuthorized(false, "invite", true);
+    else if (authorized !== false) setAuthorized(false, "idle", false);
+  } else if (error.status === 409 && $("welcome").hidden) {
     notify(error.message);
     showPanel("devices");
   } else if ($("welcome").hidden) notify(error.message || "Couldn’t reach Spirit Sync.");
 }
 
-function setAuthorized(ready) {
+function setAuthorized(ready, outcome = signInOutcome, stored = savedLogin) {
   if (config?.hasClientId === false) ready = false;
   if (ready && authorized === false) {
     location.reload();
@@ -49,6 +78,8 @@ function setAuthorized(ready) {
   }
   authorized = ready;
   if (!ready) {
+    signInOutcome = outcome;
+    savedLogin = stored;
     if ($("customDialog").open) $("customDialog").close();
     if ($("jumpDialog").open) $("jumpDialog").close();
     if (openPanel) showPanel(null);
@@ -57,13 +88,25 @@ function setAuthorized(ready) {
     $("welcome").hidden = false;
     $("notice").hidden = true;
     for (const section of document.querySelectorAll(".topbar, .workspace, .now-playing")) section.inert = true;
-    $("welcomeTitle").textContent = missing ? "Set up Spirit Sync" : "Connect Spotify";
     $("welcomeText").hidden = canSetup;
-    $("welcomeText").textContent = missing ? "Enter your Spotify client ID in spirit-sync.env and restart the bridge."
-      : "Sign in to play your music inside Spirit City.";
     $("connect").hidden = missing;
-    if (missing && !canSetup) $("authHint").textContent = "Redirect address " + config.redirectUri;
-    player.polling = !missing;
+    $("disconnect").hidden = missing || !stored;
+    player.loginPending = outcome === "pending";
+    // An existing grant rejected by Spotify will stay rejected until the
+    // listener explicitly chooses to reconnect or log out.
+    player.polling = !missing && !(stored && outcome === "invite");
+    if (missing) {
+      $("welcomeTitle").textContent = "Set up Spirit Sync";
+      if (!canSetup) {
+        $("welcomeText").textContent = "Enter your Spotify client ID in spirit-sync.env and restart the bridge.";
+        $("authHint").textContent = "Redirect address " + config.redirectUri;
+      }
+    } else {
+      const [title, detail, action] = signInViews[outcome] || signInViews.idle;
+      $("welcomeTitle").textContent = title;
+      if ($("welcomeText").textContent !== detail) $("welcomeText").textContent = detail;
+      $("connectLabel").textContent = action;
+    }
     return;
   }
   if (config && !sdkStarted && ["auto", "device"].includes(config.spotifyPlaybackMode)) {
@@ -73,25 +116,35 @@ function setAuthorized(ready) {
 }
 
 $("connect").onclick = connect;
+$("disconnect").onclick = openLogout;
 async function connect() {
+  if ($("connect").disabled) return;
   if (!embedded) {
     location.href = "/login";
     return;
   }
+  const previous = signInOutcome;
+  setAuthorized(false, "pending");
   $("connect").disabled = true;
+  $("connectLabel").textContent = "Opening browser…";
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
   try {
-    await api("/api/open-login", { body: {} });
-    $("authHint").textContent = "Sign in through your browser. This player will update automatically.";
+    await api("/api/open-login", { body: {}, signal: controller.signal });
+    opening = { previous, until: Date.now() + 5000 };
+    $("connectLabel").textContent = signInViews.pending[2];
   } catch {
-    $("authHint").textContent = "Open " + location.origin + "/login?from=game in your desktop browser.";
+    opening = { previous, until: Date.now() + 60000 };
+    setAuthorized(false, "manual");
   } finally {
+    clearTimeout(timeout);
     $("connect").disabled = false;
-    player.loginPending = true;
     player.schedule(1500);
   }
 }
 
 function showPanel(name, refresh = true) {
+  if (name && !$("welcome").hidden) return;
   openPanel = name;
   for (const panel of ["devices", "menu"]) {
     $(panel + "Panel").hidden = panel !== name;

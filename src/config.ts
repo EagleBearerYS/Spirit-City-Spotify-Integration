@@ -53,7 +53,7 @@ export function loadConfig(): AppConfig {
     process.env.SPOTIFY_CLIENT_ID,
     process.env.ClientID,
     process.env.CLIENT_ID,
-  );
+  ) || publisherClientId();
   const clientSecret = firstDefined(
     process.env.SPOTIFY_CLIENT_SECRET,
     process.env.ClientSecret,
@@ -111,6 +111,26 @@ export function loadConfig(): AppConfig {
     scopes: playbackScopes(spotifyPlaybackMode),
     loadedEnvFiles,
   };
+}
+
+// Only an explicitly provisioned release places this file beside the compiled
+// module. Never look for it in the working directory or a build environment.
+function publisherClientId(): string {
+  const file = new URL("./spotify-client-id.txt", import.meta.url);
+  try {
+    const before = fs.lstatSync(file, { bigint: true });
+    if (!before.isFile() || before.size !== 32n) return "";
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const opened = fs.fstatSync(fd, { bigint: true });
+      if (!opened.isFile() || opened.size !== 32n || opened.dev !== before.dev || opened.ino !== before.ino) return "";
+      const bytes = Buffer.alloc(32);
+      if (fs.readSync(fd, bytes) !== bytes.length) return "";
+      // latin1 preserves the high bit, unlike Node's ASCII decoder.
+      const value = bytes.toString("latin1");
+      return /^[0-9a-fA-F]{32}$/.test(value) ? value : "";
+    } finally { fs.closeSync(fd); }
+  } catch { return ""; } // A missing or invalid registration leaves manual setup available.
 }
 
 function installedSettingsPath(): string | undefined {

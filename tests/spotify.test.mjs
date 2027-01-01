@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SpotifyClient } from "../dist/spotify.js";
+import { SpotifyApiError, SpotifyClient, SpotifyInviteRequired } from "../dist/spotify.js";
 import { TokenStore } from "../dist/tokenStore.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -59,6 +59,113 @@ test("token exchange, refresh and API calls refuse redirects and discard private
   await assert.rejects(api.getValidTokens(), safe(403));
   assert.equal(calls.length, 3);
   assert.equal(store.writes, 0);
+});
+
+const notRegistered = "Check settings on https://developer.spotify.com/dashboard, the user may not be registered.";
+const grant = { ...renewed, refresh_token: "new-refresh", scope: "library play" };
+
+test("interactive login checks Web API access once before committing the new grant", async t => {
+  const { api, store, calls } = fake(t, (url, options) => {
+    if (url === tokenUrl) return Response.json(grant);
+    assert.equal(url, "https://api.spotify.com/v1/me/playlists?limit=1");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.headers.Authorization, "Bearer new");
+    assert.equal(options.method || "GET", "GET");
+    assert.equal(store.writes, 0);
+    return Response.json({ items: [], total: 0 });
+  });
+  const signedIn = await api.exchangeCodeForTokens("new-code", "proof");
+  assert.equal(signedIn.accessToken, "new");
+  assert.deepEqual(await api.getValidTokens(), signedIn);
+  assert.equal(store.writes, 1);
+  assert.equal(calls.length, 2);
+});
+
+test("an unlisted account or partial grant cannot displace an existing session", async t => {
+  const replies = [
+    Response.json(grant), new Response(notRegistered, { status: 403 }),
+    Response.json({ ...grant, scope: "play" }),
+    Response.json(grant), Response.json({ error: { message: "unexpected private detail" } }, { status: 403 }),
+  ];
+  const { api, store } = fake(t, () => replies.shift());
+  await assert.rejects(api.exchangeCodeForTokens("one", "test"), SpotifyInviteRequired);
+  assert.equal((await api.exchangeCodeForTokens("two", "test")).scope, "play");
+  await assert.rejects(api.exchangeCodeForTokens("three", "test"), SpotifyApiError);
+  assert.equal(store.writes, 0);
+  assert.equal(await api.getValidTokens(), good);
+  assert.equal(replies.length, 0);
+});
+
+test("sign-out during the library access check cancels the pending sign-in", async t => {
+  const started = Promise.withResolvers(), check = Promise.withResolvers();
+  const { api, store } = fake(t, url => {
+    if (url === tokenUrl) return Response.json(grant);
+    started.resolve();
+    return check.promise;
+  });
+  const signingIn = api.exchangeCodeForTokens("new", "proof");
+  await started.promise;
+  await api.disconnect();
+  check.resolve(Response.json({ items: [] }));
+  await assert.rejects(signingIn, { status: 401 });
+  assert.equal(store.writes, 0);
+  assert.equal(store.value, null);
+});
+
+test("an unlisted Personal account gets a safe invitation message on library and playback requests", async t => {
+  const replies = [
+    new Response(" \r\n" + notRegistered + "\r\n", { status: 403 }),
+    Response.json({ error: { status: 403, message: notRegistered, detail: "private-sentinel" } }, { status: 403 }),
+    new Response(notRegistered.replace("https://", ""), { status: 403 }),
+  ];
+  const { api, store, calls } = fake(t, () => replies.shift());
+  for (const path of ["/me/playlists", "/me/player/devices", "/playlists/example/items"]) {
+    await assert.rejects(api.request(path), error => {
+      assert.ok(error instanceof SpotifyInviteRequired);
+      assert.equal(error.code, "spotify_invite_required");
+      assert.equal(error.status, 412);
+      assert.match(error.message, /invite.*app owner.*User Management/);
+      assert.doesNotMatch(error.message, /developer\.spotify\.com|private-sentinel/);
+      return true;
+    });
+  }
+  assert.equal(calls.length, 3);
+  assert.equal(store.writes, 0);
+  assert.equal(store.value, good);
+});
+
+test("unrelated denials, near matches and OAuth failures retain normal sanitized errors", async t => {
+  const replies = [
+    new Response(notRegistered + " private-sentinel", { status: 403 }),
+    Response.json({ error: { message: "Permissions missing" }, detail: notRegistered }, { status: 403 }),
+    new Response(notRegistered, { status: 412 }),
+    new Response(notRegistered, { status: 403 }),
+    new Response(notRegistered, { status: 403 }),
+  ];
+  const { api, store, calls } = fake(t, () => replies.shift());
+  const ordinary = status => error => error instanceof SpotifyApiError && error.status === status &&
+    !/invite|private-sentinel|developer\.spotify\.com/.test(error.message);
+  await assert.rejects(api.request("/playlists/private/items"), ordinary(403));
+  await assert.rejects(api.request("/me/player"), ordinary(403));
+  await assert.rejects(api.request("/me/playlists"), ordinary(412));
+  await assert.rejects(api.exchangeCodeForTokens("code", "verifier"), ordinary(403));
+  store.value = { ...good, expiresAt: 0 };
+  await assert.rejects(api.getValidTokens(), ordinary(403));
+  assert.equal(calls.length, 5);
+  assert.equal(store.writes, 0);
+});
+
+test("a late invitation failure cannot follow a signed-out user", async t => {
+  let release, began;
+  const pending = new Promise(resolve => { release = resolve; });
+  const started = new Promise(resolve => { began = resolve; });
+  const { api, calls } = fake(t, () => { began(); return pending; });
+  const request = api.request("/me/playlists");
+  await started;
+  await api.disconnect();
+  release(new Response(notRegistered, { status: 403 }));
+  await assert.rejects(request, { status: 401 });
+  assert.equal(calls.length, 1);
 });
 
 test("simultaneous client, player and library reads refresh once, keeping the previous scopes", async t => {

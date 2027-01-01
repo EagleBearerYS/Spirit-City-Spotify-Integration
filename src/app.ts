@@ -15,7 +15,7 @@ import {
 } from "./nativeImport.js";
 import { NativeExportStore } from "./nativeExport.js";
 import { mountSignIn } from "./signIn.js";
-import { SpotifyApiError, SpotifyClient, spotifyErrorMessage } from "./spotify.js";
+import { SpotifyApiError, SpotifyClient, SpotifyInviteRequired, spotifyErrorMessage } from "./spotify.js";
 import { TokenStore } from "./tokenStore.js";
 import { MusicLibrary, pageOffset } from "./music.js";
 import { installedWriter, LibraryUnavailable, NativeSync, type LibraryWriter } from "./nativeSync.js";
@@ -124,11 +124,11 @@ export function createBridge(config: AppConfig, spotify = new SpotifyClient(conf
     if (signingOut) await signingOut;
     next();
   });
-  const clearSignIns = mountSignIn(app, config, spotify, ready => {
+  const signIn = mountSignIn(app, config, spotify, () => {
     player.reset();
     music.clear();
     native.reset();
-    if (ready) warmup();
+    warmup();
   });
 
   app.get("/api/config", (_request, response) => {
@@ -256,7 +256,7 @@ export function createBridge(config: AppConfig, spotify = new SpotifyClient(conf
   });
 
   async function signOut() {
-    clearSignIns();
+    signIn.reset();
     player.reset();
     music.clear();
     const [login, cleanup] = await Promise.allSettled([spotify.disconnect(), native.clearOnLogout()]);
@@ -271,11 +271,21 @@ export function createBridge(config: AppConfig, spotify = new SpotifyClient(conf
   });
 
   app.get(["/api/status", "/api/now-playing"], async (req, res) => {
-    const auth = await authStatus();
-    // A partial grant may not permit reading playback. Report the missing scopes
-    // so the player can prompt for sign-in instead of showing a device error.
-    const playback = auth.authorizationReady ? await player.status() : null;
-    res.json({ ...auth, playback: req.path.endsWith("/now-playing") ? toNowPlaying(playback) : playback });
+    const nowPlaying = req.path.endsWith("/now-playing");
+    try {
+      const auth = await authStatus();
+      const playback = auth.authorizationReady ? await player.status() : null;
+      res.json({ ...auth, signInOutcome: auth.authorizationReady ? undefined : signIn.outcome(),
+        playback: nowPlaying ? toNowPlaying(playback) : playback });
+    } catch (error) {
+      // While changing accounts an older, revoked grant may still be on disk.
+      // Let the game follow the browser attempt instead of trapping it on the old error.
+      const signInOutcome = signIn.outcome();
+      if (!signInOutcome || !(error instanceof SpotifyInviteRequired ||
+          (error instanceof SpotifyApiError && error.status === 401))) throw error;
+      res.json({ connected: false, authorizationReady: false, signInOutcome,
+        playback: nowPlaying ? toNowPlaying(null) : null });
+    }
   });
 
   app.get("/api/player/devices", async (req, res) => {
@@ -350,6 +360,10 @@ export function createBridge(config: AppConfig, spotify = new SpotifyClient(conf
 
   app.use((_req, res) => { res.status(404).json({ error: "Not found." }); });
   app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    if (err instanceof SpotifyInviteRequired) {
+      res.status(err.status).json({ code: err.code, error: err.message });
+      return;
+    }
     if (err instanceof SpotifyApiError && err.retryAfter) res.set("Retry-After", String(err.retryAfter));
     const status = err.name === "UnauthorizedError" ? 401 :
       err instanceof InputError || err instanceof SyntaxError ? 400 :

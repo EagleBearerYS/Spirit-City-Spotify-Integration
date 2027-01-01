@@ -141,7 +141,7 @@ public partial class MainWindow : Window
             if (sidecar) note = "In Steam → Spirit City → Properties → General, paste the copied line into Launch Options. Keep a copy of any existing options first.";
             else if (game!.Sidecar) note = "Remove the previous Spirit Sync launch option from Steam before starting the game.";
             SetPage("Spirit Sync is ready",
-                "Start Spirit City in Steam. Open Music → Web Music Player → External → Spirit Sync to connect Spotify or browse your library. Use Music → Custom for the game’s own controls.",
+                "Start Spirit City from Steam. Sign in with Spotify in your browser if prompted. Open Music → External → Spirit Sync for your library or Music → Custom for the game’s controls.",
                 "Done", note);
             Copy.Visibility = Show(sidecar);
         }

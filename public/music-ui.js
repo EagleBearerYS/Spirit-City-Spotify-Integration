@@ -133,7 +133,8 @@ export async function api(path, { body, signal } = {}) {
     : result.error || "Spotify is unavailable. Try again.";
   const error = new Error(message);
   error.status = response.status;
-  error.loginRequired = response.status === 401 || result.error === "reauthorization_required";
+  error.inviteRequired = response.status === 412 && result.code === "spotify_invite_required";
+  error.loginRequired = error.inviteRequired || response.status === 401 || result.error === "reauthorization_required";
   error.retryAfter = retryAfter;
   throw error;
 }

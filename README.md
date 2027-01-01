@@ -10,21 +10,24 @@ Control Spotify from **Spirit City: Lofi Sessions** on Steam for Windows. Search
 
 [See the player up close](docs/images/library.png) · [Choose a device](docs/guide.md#choose-a-device) · [Use the game’s bottom bar](docs/guide.md#custom-playlists)
 
-## Install and connect with 0.3.0
-
-You’ll need **Windows 10 or 11 x64**, the Steam game, Spotify Premium, a Spotify Connect device such as the desktop app, and access to a Spotify Web API app. Spotify’s [access tiers](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers) determine which accounts can connect.
-
-1. Close the game. Run **SpiritSyncSetup.exe** from the release and choose **Install**. Setup finds Steam libraries automatically.
-2. Open Spotify Desktop and launch Spirit City from Steam. Go to **Music → Web Music Player → External → Spirit Sync**.
-3. Follow the in-game instructions to add the redirect URI to your [Spotify app](https://developer.spotify.com/dashboard). The default is `http://127.0.0.1:8012/auth/callback`.
-4. Paste the app’s **Client ID** and finish signing in through Spotify in your browser. Keep your client secret private.
-
 <details>
-<summary>See the connection screen</summary>
+<summary>See pinned playlists in Music → Custom</summary>
 
-![First-run instructions with the Spotify dashboard, redirect URI and Client ID field](docs/images/setup.png)
+![Spirit City’s Custom view showing pinned playlists with individual covers, a selected track and its title and artist in the bottom bar](docs/images/pinned.jpg)
+
+Choose **Pin to Custom** on a playlist, then **Refresh Folders** in Custom. [Manage pinned playlists](docs/guide.md#custom-playlists)
 
 </details>
+
+## Install and connect with 0.3.0
+
+You’ll need **Windows 10 or 11 x64**, the Steam game, Spotify Premium and a Spotify Connect device such as the desktop app. The preview has no open public sign-in. Access depends on the [registered Spotify app](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers).
+
+1. Close the game. Run **SpiritSyncSetup.exe** and choose **Install**. Setup finds your Steam library.
+2. Open Spotify Desktop and launch Spirit City from Steam. With a configured build, **sign in through Spotify** in your browser.
+3. In the game, open **Music → External → Spirit Sync**. Choose a device and a song. You can also sign in from this screen.
+
+The source build ships without a Spotify registration. If you see **Set up Spirit Sync** or **Invite needed**, follow the [connection guide](docs/guide.md#connect-spotify).
 
 ## Play music
 

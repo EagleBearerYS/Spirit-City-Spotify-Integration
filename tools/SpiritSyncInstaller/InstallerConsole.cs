@@ -225,7 +225,7 @@ internal sealed class InstallerConsole(
         output.WriteLine("Next steps");
         output.WriteLine("  1. Open Spotify Desktop and start Spirit City from Steam.");
         output.WriteLine("  2. Open Music > Web Music Player > External > Spirit Sync.");
-        output.WriteLine("     Sign in if asked. README.md explains how to get a Spotify Client ID.");
+        output.WriteLine("     Sign in with Spotify in your browser. See README.md for connection help.");
         output.WriteLine("  3. Use Music > Custom for playlists and the game's music controls.");
     }
 

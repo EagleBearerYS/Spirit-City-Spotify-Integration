@@ -12,7 +12,7 @@ Spirit Sync is a local Windows mod. It has no hosted account service, analytics,
 
 | Data | How Spirit Sync uses it |
 | --- | --- |
-| Client ID and settings | The game’s `spirit-sync.env` stores configuration between launches. No client secret is required. |
+| Spotify app and settings | A configured build includes the registered app’s public Client ID. The game’s `spirit-sync.env` stores local settings and can override that ID. No client secret is required. |
 | Saved Spotify sign-in | The installed bridge stores tokens in `SpiritSync\.spotify-tokens.json` using [Windows protection for the current user](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dataprotectionscope). It converts a valid older plain-text file on first use. An uninstalled source checkout can use plain JSON. |
 | Custom music | Local pins, track names, artists, Spotify identifiers, artwork and silent audio placeholders let the game display and control music. The last working copy survives a connection failure. These files are readable by anyone with access to the folder. |
 | Game integration | The launcher can back up a recognized Custom save and set its import folder. The controller reads music settings and audio import events while Spirit City runs. The External menu fallback watches the game’s embedded browser locally. |

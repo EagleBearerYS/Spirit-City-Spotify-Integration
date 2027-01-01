@@ -1,7 +1,8 @@
 """Capture docs/images from the actual player, with local, fictional content.
 
 Run python tests/release-screenshots.py with Playwright Chromium installed.
-An optional directory argument redirects all four PNGs for review.
+An optional directory argument redirects the player PNGs for review.
+The in-game JPEGs are captured separately inside Spirit City.
 """
 import runpy
 import sys
@@ -249,7 +250,14 @@ def main():
         frame.locator("h1").click()
         capture("custom")
 
-        fixture.connected = fixture.configured = False
+        fixture.connected = False
+        page.set_viewport_size(dict(width=670, height=404))
+        page.goto(ORIGIN + "/spirit-sync")
+        page.wait_for_selector("#connect")
+        expect(page.locator("#clientSetup")).to_be_hidden()
+        capture("sign-in")
+
+        fixture.configured = False
         page.set_viewport_size(dict(width=660, height=474))
         page.goto(ORIGIN + "/spirit-sync")
         page.wait_for_selector("#clientSetup")

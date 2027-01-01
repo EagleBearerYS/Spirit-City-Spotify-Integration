@@ -1,6 +1,14 @@
 # Verify a locally built release. Use only artifacts from your own trusted checkout.
-param([string] $Artifacts = (Join-Path $PSScriptRoot '..\artifacts'))
+param(
+    [string] $Artifacts = (Join-Path $PSScriptRoot '..\artifacts'),
+    [switch] $WithSpotifyApp
+)
 $ErrorActionPreference = 'Stop'
+if ($WithSpotifyApp -and -not $PSBoundParameters.ContainsKey('Artifacts')) {
+    $Artifacts = Join-Path $Artifacts 'with-spotify-app'
+}
+$registration = 'dist/spotify-client-id.txt'
+$publisherId = if ($WithSpotifyApp) { $env:SPIRIT_SYNC_PUBLISHER_CLIENT_ID }
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $version = (Get-Content -LiteralPath (Join-Path $repo 'package.json') -Raw | ConvertFrom-Json).version
 $setup = (Resolve-Path -LiteralPath (Join-Path $Artifacts 'SpiritSyncSetup.exe')).Path
@@ -14,8 +22,15 @@ function Get-ReleaseDigest([IO.Stream] $Data) {
     finally { $sha.Dispose() }
 }
 
+function Read-ReleaseText($Entry, [int] $Limit) {
+    if ($Entry.Length -gt $Limit) { throw 'Unexpected size for a release settings file.' }
+    $reader = [IO.StreamReader]::new($Entry.Open(), [Text.Encoding]::UTF8, $false)
+    try { return $reader.ReadToEnd() }
+    finally { $reader.Dispose() }
+}
+
 function Read-ReleaseFiles($Zip) {
-    $files = @{}
+    $files = [Collections.Hashtable]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in $Zip.Entries) {
         $name = $entry.FullName.Replace('\','/')
         if ($name -match '^/|:|(^|/)\.\.(/|$)|(^|/)(\.env|spirit-sync\.env|\.spotify-tokens\.json|\.spirit-sync-native-export\.json|\.git|\.github|tests?|__tests__|obj|CustomAudio)(/|$)|\.(sav|wav|pak|pdb|log|tmp)$') {
@@ -23,6 +38,30 @@ function Read-ReleaseFiles($Zip) {
         }
         if ($name.EndsWith('/')) { continue }
         if ($files.ContainsKey($name)) { throw "Duplicate entry: $name" }
+        if ($name -match '(^|/)spotify-client-id\.txt$') {
+            if (-not $WithSpotifyApp -or -not [StringComparer]::Ordinal.Equals($name, $registration)) {
+                throw 'Unexpected bundled Spotify registration.'
+            }
+            $value = Read-ReleaseText $entry 32
+            if ($entry.Length -ne 32 -or $value -cnotmatch '\A[0-9A-Fa-f]{32}\z' -or
+                ($publisherId -and -not [StringComparer]::Ordinal.Equals($value, $publisherId))) {
+                throw 'Invalid or mismatched Spotify registration.'
+            }
+        }
+        if ($name -eq 'bin/runtime-files.txt') {
+            $lines = (Read-ReleaseText $entry 2MB) -split '\r?\n'
+            $entries = @($lines -match '(^|[\\/])spotify-client-id\.txt\|')
+            if ($entries.Count -ne [int][bool]$WithSpotifyApp -or
+                ($WithSpotifyApp -and $entries[0] -cne 'dist\spotify-client-id.txt|32')) {
+                throw 'Unexpected Spotify registration in the file index.'
+            }
+        }
+        if ($name -in '.env.example','spirit-sync.env.example') {
+            foreach ($line in (Read-ReleaseText $entry 64KB) -split '\r?\n') {
+                if ($line -match '^\s*(?:(?:SPOTIFY_)?CLIENT_?|Client)(?:ID|SECRET)\s*=(.*)$' -and
+                    $Matches[1].Trim() -notin '','""',"''") { throw 'A release settings template contains credentials.' }
+            }
+        }
         if ($name -match '\.(exe|dll|cmd|bat|ps1)$' -and $name -notmatch '^(SpiritSync(Un)?[Ii]nstaller\.exe|bin/(SpiritCity(RuntimePatch)?|node)\.exe|scripts/((install|uninstall|repair)-spirit-sync-launcher|spirit-sync-install-common)\.ps1)$') {
             throw "Unexpected executable in release: $name"
         }
@@ -30,6 +69,7 @@ function Read-ReleaseFiles($Zip) {
         try { $files[$name] = Get-ReleaseDigest $stream }
         finally { $stream.Dispose() }
     }
+    if ($WithSpotifyApp -and -not $files.ContainsKey($registration)) { throw 'Missing bundled Spotify registration.' }
     return $files
 }
 
@@ -44,8 +84,8 @@ finally { $zip.Dispose() }
 foreach ($name in 'SpiritSyncInstaller.exe','SpiritSyncUninstaller.exe','bin/node.exe','bin/NODE-LICENSE.txt',
     'bin/SpiritCity.exe','bin/SpiritCityRuntimePatch.exe','bin/runtime-files.txt','node_modules/express/package.json',
     'package-lock.json','package.json','LICENSE','public/notices.txt','public/ingame.html','public/music.js',
-    'docs/guide.md','docs/images/in-game.jpg','docs/images/library.png',
-    'dist/server.js','dist/windowsSignIn.js','dist/localOnly.js','spirit-sync.env.example','README.md','SECURITY.md','PRIVACY.md') {
+    'docs/guide.md','docs/images/in-game.jpg','docs/images/library.png','docs/images/pinned.jpg','docs/images/sign-in.png',
+    'dist/server.js','dist/windowsSignIn.js','dist/localOnly.js','spirit-sync.env.example','.env.example','README.md','SECURITY.md','PRIVACY.md') {
     if (-not $files.ContainsKey($name)) { throw "Missing release file: $name" }
 }
 $app = [Reflection.Assembly]::LoadFile($setup)

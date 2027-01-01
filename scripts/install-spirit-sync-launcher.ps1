@@ -17,7 +17,7 @@ trap {
     exit $failureCode
 }
 
-function New-SpiritSyncSettings([string] $Source, [string] $Destination) {
+function New-SpiritSyncSettings([string] $Source, [string] $Destination, [bool] $Provisioned) {
     $envFile = Join-Path $Source '.env'
     if ([IO.File]::Exists($envFile)) {
         # Preserve accepted setting names and quoted Unicode values, but never copy unrelated
@@ -31,7 +31,7 @@ function New-SpiritSyncSettings([string] $Source, [string] $Destination) {
         }
     }
     [IO.File]::Copy((Join-Path $Source 'spirit-sync.env.example'), $Destination)
-    Write-Host 'Enter your Spotify Client ID in the Spirit Sync player or in spirit-sync.env.'
+    if (-not $Provisioned) { Write-Host 'Enter your Spotify Client ID in the Spirit Sync player or in spirit-sync.env.' }
 }
 
 function Copy-SpiritSyncPackage([string] $Source, [string] $Target, [switch] $SkipModules) {
@@ -133,7 +133,10 @@ Invoke-SpiritSyncChange $GameRoot {
     if (-not $NoExeReplace) { $plan.SourceHash = $inventory.launcherHash }
     if ($bundledNode) { $inventory.node = $spiritSyncNodeHashes }
     $inventory | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $ready '.installed-files.json') -Encoding UTF8
-    if ($seedSettings) { New-SpiritSyncSettings $BridgeSource (Join-Path $work 'spirit-sync.env') }
+    if ($seedSettings) {
+        $provisioned = [IO.File]::Exists((Join-Path $ready 'dist\spotify-client-id.txt'))
+        New-SpiritSyncSettings $BridgeSource (Join-Path $work 'spirit-sync.env') $provisioned
+    }
 
     # A failed upgrade rolls back every moved program file. Never relocate the login, preferences,
     # installed configuration, cached music folders, or other files the user keeps here.

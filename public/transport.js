@@ -152,7 +152,7 @@ export class Transport {
   }
 
   async refresh() {
-    if (this.pending || document.hidden) return;
+    if (this.pending || document.hidden || this.polling === false) return;
     // A slow status request can still be in flight when a newer command finishes.
     if (this.refreshing) {
       this.schedule(250);
@@ -195,7 +195,9 @@ export class Transport {
       this.failed = false;
     } catch (error) {
       if (this.revision !== revision) return;
-      if (!this.failed || error.loginRequired) this.onError(error);
+      if (error.inviteRequired) {
+        this.onStatus({ connected: true, authorizationReady: false, signInOutcome: "invite" });
+      } else if (!this.failed || error.loginRequired) this.onError(error);
       this.failed = true;
       delay = Math.max(this.loginPending && error.loginRequired ? 1500 : 6500, error.retryAfter * 1000 || 0);
     } finally {

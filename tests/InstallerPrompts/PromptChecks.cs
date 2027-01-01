@@ -62,7 +62,7 @@ Check(setup.Exit == 0 && setup.Reads == 1 && setup.Calls.Single().ReadsAtStart =
     setup.Calls.Single().Script == "install-spirit-sync-launcher.ps1" &&
     setup.Calls.Single().TextAtStart.Contains("Looking for Spirit City") &&
     setup.Text.Contains("Spotify Desktop") && setup.Text.Contains("External > Spirit Sync") &&
-    setup.Text.Contains("Client ID") && setup.Text.Contains("Music > Custom"),
+    setup.Text.Contains("Sign in with Spotify") && !setup.Text.Contains("Client ID") && setup.Text.Contains("Music > Custom"),
     "First install starts without a question and gives in-game next steps");
 Check(new[] { setup, keep, full, corrected }.All(r => r.Text.Split('\n').All(line => line.TrimEnd('\r').Length < 80)),
     "Installer and uninstaller prompts fit an 80-column console");

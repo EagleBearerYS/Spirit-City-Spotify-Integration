@@ -144,7 +144,7 @@
     <section class="welcome" id="welcome" aria-labelledby="welcomeTitle" hidden>
       <img src="/spirit-sync.svg" width="62" height="62" alt="">
       <h1 id="welcomeTitle">Connect Spotify</h1>
-      <p id="welcomeText">Sign in to play your music inside Spirit City.</p>
+      <p id="welcomeText" role="status"></p>
       <form id="clientSetup" aria-label="Spotify app setup" autocomplete="off" novalidate hidden>
         <div class="setup-step">
           <div>
@@ -161,7 +161,11 @@
         <p id="clientHelp">Never paste your client secret.</p>
         <button id="saveClient" type="submit" class="primary">Save and log in to Spotify</button>
       </form>
-      <button id="connect" class="primary">Log in to Spotify</button>
+      <button id="connect" class="primary" type="button" aria-describedby="welcomeText">
+        <span id="connectLabel">Log in to Spotify</span>
+        <svg class="icon" aria-hidden="true"><use href="#i-open"/></svg>
+      </button>
+      <button id="disconnect" type="button" hidden>Log out of Spotify</button>
       <p id="authHint" role="status" aria-live="polite"></p>
       <button id="welcomePrivacy" type="button" aria-haspopup="dialog" aria-controls="privacyDialog">Privacy</button>
     </section>

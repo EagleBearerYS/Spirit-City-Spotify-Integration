@@ -6,11 +6,18 @@ import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { basename, dirname, join, resolve } from "node:path";
-import { appendFileSync, constants, writeFileSync, copyFileSync } from "node:fs";
+import { appendFileSync, constants, writeFileSync, copyFileSync, existsSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 
 const pkg = resolve(process.argv[2]);
+const withApp = existsSync(join(pkg, "dist", "spotify-client-id.txt"));
+// Only the extracted distribution may configure this test. Keep a developer's
+// environment and registered redirect addresses out of the offline fixture.
+for (const key of Object.keys(process.env)) {
+  if (/^(SPOTIFY_|SPIRIT_SYNC_|SPIRIT_CITY_|CLIENT_ID$|ClientID$|PORT$|TOKEN_STORE_PATH$)/i.test(key))
+    delete process.env[key];
+}
 const work = process.cwd();
 assert.equal(dirname(work).toLowerCase(), resolve(tmpdir()).toLowerCase());
 assert.ok(basename(work).startsWith("spirit-sync-check-"), "Run this fixture through browser-package.py");
@@ -87,6 +94,8 @@ globalThis.fetch = async (url, init = {}) => {
       assert.equal(init.body.get("code"), "local-fixture");
       assert.ok(init.body.get("code_verifier").length >= 43);
       assert.equal(init.body.get("redirect_uri"), config.redirectUri);
+      assert.ok(init.body.get("client_id") === config.clientId);
+      assert.equal(init.body.has("client_secret"), false);
       trace({ event: "signed-in" });
       return reply({ access_token: "offline", refresh_token: "local-only", scope: config.scopes.join(" "), token_type: "Bearer", expires_in: 3600 });
     }
@@ -158,7 +167,10 @@ globalThis.fetch = async (url, init = {}) => {
 };
 const { createBridge } = await load("app");
 const { installedWriter } = await load("nativeSync");
-config.scopes = (await load("config")).playbackScopes("remote");
+const { loadConfig, playbackScopes } = await load("config");
+config.scopes = playbackScopes("remote");
+config.clientId = loadConfig().clientId;
+assert.equal(!!config.clientId, withApp);
 const app = createBridge(config, undefined, installedWriter(work));
 const server = createServer((req, res) => {
   if (req.url.startsWith("/login")) {
@@ -170,6 +182,8 @@ const server = createServer((req, res) => {
         const redirect = new URL(value);
         assert.equal(redirect.origin + redirect.pathname, "https://accounts.spotify.com/authorize");
         const p = redirect.searchParams;
+        assert.ok(p.get("client_id") === config.clientId);
+        assert.equal(p.has("client_secret"), false);
         assert.equal(p.get("code_challenge_method"), "S256");
         assert.equal(p.get("redirect_uri"), config.redirectUri);
         assert.equal(p.get("scope").split(" ").length, 5);
