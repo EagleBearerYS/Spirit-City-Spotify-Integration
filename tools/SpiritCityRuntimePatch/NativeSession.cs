@@ -34,7 +34,8 @@ sealed class NativeSession(
         var started = game.StartTime.ToUniversalTime();
         var log = new AudioImportLog(gameLog, started);
         var clock = Stopwatch.StartNew();
-        long observedAt = 0, lastLogRead = 0, verifyLogAt = 0, verifyImportAt = 0;
+        long observedAt = 0, lastLogRead = 0, verifyLogAt = 0, verifyImportAt = 0, verifySavesAt = 0;
+        int musicRevision = 0, seenMusic = 0, importRevision = 0, seenImport = 0;
         int? latestSize = null;
         bool watchSelection = false, watchImport = false, importAll = false, proxy = false, swapping = false;
         string? importLeaf = null;
@@ -54,9 +55,11 @@ sealed class NativeSession(
         }
         bool IsCurrent(DateTime observed)
         {
-            if (token.IsCancellationRequested || game.HasExited || File.GetLastWriteTimeUtc(musicPath) != observed)
+            if (token.IsCancellationRequested || game.HasExited || Volatile.Read(ref musicRevision) != seenMusic ||
+                File.GetLastWriteTimeUtc(musicPath) != observed)
                 return false;
-            if (watchImport && File.GetLastWriteTimeUtc(importPath) != importChanged) return false;
+            if (watchImport && (Volatile.Read(ref importRevision) != seenImport ||
+                File.GetLastWriteTimeUtc(importPath) != importChanged)) return false;
             if (!watchSelection) return true;
             // A new decode can be the only indication of a skip. Interrupt an outstanding
             // status read and keep the newly decoded row for the next poll.
@@ -75,8 +78,9 @@ sealed class NativeSession(
         // Save and importer writes can wake the loop immediately. The timeout also handles
         // long-lived Unreal log handles, partial writes, missed events and absent directories.
         using var changed = new SemaphoreSlim(0, 1);
-        using var musicWrites = WakeOnWrite(musicPath, changed);
-        using var importWrites = root != null ? WakeOnWrite(importPath, changed) : null;
+        using var musicWrites = WakeOnWrite(musicPath, changed, () => Interlocked.Increment(ref musicRevision));
+        using var importWrites = root != null
+            ? WakeOnWrite(importPath, changed, () => Interlocked.Increment(ref importRevision)) : null;
         using var logWrites = trackEnabled && root != null ? WakeOnWrite(gameLog, changed) : null;
         while (!token.IsCancellationRequested)
         {
@@ -85,8 +89,17 @@ sealed class NativeSession(
             var now = clock.ElapsedMilliseconds;
             try
             {
-                var observed = NativeMusicSave.ReadCurrent(musicPath, started, last);
+                // Windows can give two different saves the same timestamp, even
+                // when only the slider changed. Invalidate just the notified file.
+                // Acknowledge its revision only after a complete read. Periodic
+                // verification covers missed events without decoding every 35 ms.
+                var verifySaves = now >= verifySavesAt;
+                var musicWrite = Volatile.Read(ref musicRevision);
+                var importWrite = Volatile.Read(ref importRevision);
+                var observed = NativeMusicSave.ReadCurrent(musicPath, started,
+                    verifySaves || musicWrite != seenMusic ? null : last);
                 if (observed is null) continue;
+                seenMusic = musicWrite;
                 var previous = last;
                 last = observed;
 
@@ -101,14 +114,14 @@ sealed class NativeSession(
                 if (!watchImport) proxy = swapping = false;
                 // Folder and manifest changes are rare. Refresh on activity and periodically
                 // while idle. An incomplete read is retried on the next short poll.
-                else if (root != null && (notified || importWrites == null || last != previous ||
-                    latestSize.HasValue || now >= verifyImportAt))
+                else if (root != null && (verifySaves || importWrite != seenImport || notified || importWrites == null ||
+                    last != previous || latestSize.HasValue || now >= verifyImportAt))
                 {
                     verifyImportAt = 0;
                     var knownProxy = proxy;
                     proxy = swapping = false;
                     var modified = File.GetLastWriteTimeUtc(importPath);
-                    if (modified != importChanged || importFolder is null)
+                    if (verifySaves || importWrite != seenImport || modified != importChanged || importFolder is null)
                     {
                         var address = CustomMusicSave.Read(File.ReadAllBytes(importPath));
                         if (address is null) continue;
@@ -122,6 +135,7 @@ sealed class NativeSession(
                         }
                         importFolder = address;
                         importChanged = modified;
+                        seenImport = importWrite;
                         var folder = CustomMusicSave.Normalize(address);
                         importAll = CustomMusicSave.Same(root, folder);
                         importLeaf = CustomMusicSave.Same(root, Path.GetDirectoryName(folder)) ? Path.GetFileName(folder) : null;
@@ -138,6 +152,7 @@ sealed class NativeSession(
                     }
                     verifyImportAt = now + (swapping ? 125 : 500);
                 }
+                if (verifySaves) verifySavesAt = now + 1000;
 
                 if (!quiet && previous != null && previous.VolumePercent != last.VolumePercent)
                 {
@@ -206,10 +221,11 @@ sealed class NativeSession(
         }
     }
 
-    private static FileSystemWatcher? WakeOnWrite(string path, SemaphoreSlim changed)
+    private static FileSystemWatcher? WakeOnWrite(string path, SemaphoreSlim changed, Action? invalidate = null)
     {
         void Signal(object sender, FileSystemEventArgs args)
         {
+            invalidate?.Invoke();
             try { if (changed.CurrentCount == 0) changed.Release(); }
             catch (SemaphoreFullException) { /* A concurrent notification already woke the loop. */ }
             catch (ObjectDisposedException) { /* Session ended during the callback. */ }

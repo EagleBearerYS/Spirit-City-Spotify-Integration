@@ -19,7 +19,7 @@ static class PlaylistTile
         Color.FromArgb(192, 108, 65), Color.FromArgb(36, 139, 105),
     ];
 
-    public static (byte[] Png, bool Original) Draw(ImportPlaylist playlist, string? range = null)
+    public static (byte[] Png, bool Original) Draw(ImportPlaylist playlist, string? range = null, string? folder = null)
     {
         var liked = playlist.Source == "spotify:liked";
         using var original = liked ? null : Decode(playlist.CoverData);
@@ -53,13 +53,16 @@ static class PlaylistTile
 
         if (original is not null)
         {
-            // Fit the entire image, preserving its original proportions. Keep
-            // the lower-right native play affordance clear of the cover.
-            var side = 205;
+            // At 166 × 101 in game the title starts near y=43, or y=33
+            // when wrapped. Keep the full cover above it, including the shadow.
+            // Measure the displayed folder, which can include a page suffix.
+            using var title = new Font("Segoe UI", 64, FontStyle.Bold, GraphicsUnit.Pixel);
+            var wraps = g.MeasureString(folder ?? playlist.Name, title).Width > 510;
+            int side = wraps ? 104 : 138;
             var scale = (double)side / Math.Max(original.Width, original.Height);
             int w = Math.Max(1, (int)Math.Round(original.Width * scale));
             int h = Math.Max(1, (int)Math.Round(original.Height * scale));
-            var destination = new Rectangle(495 - w / 2, 125 - h / 2, w, h);
+            var destination = new Rectangle(Width - 28 - (side + w) / 2, 12 + (side - h) / 2, w, h);
             using var shadow = new SolidBrush(Color.FromArgb(70, Color.Black));
             g.FillRectangle(shadow, destination.X + 4, destination.Y + 6, w, h);
             DrawImage(g, original, destination);

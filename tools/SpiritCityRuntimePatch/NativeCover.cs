@@ -50,13 +50,15 @@ sealed record NativeCover(string File, string Sha256, bool FromSpotify, string? 
 
         try
         {
-            // A revision bump invalidates cached renders when the tile layout changes.
-            var layout = range == null ? "tile-4|" : "tile-4|" + range + "|";
+            // Only original artwork changed layout. Keep existing fallback tiles
+            // and invalidate art if the displayed name changes the title height.
+            var layout = list.CoverData == null || list.Source == "spotify:liked" ? "tile-4|" : $"tile-5|{page.Folder}|";
+            if (range != null) layout += range + "|";
             var input = Digest(System.Text.Encoding.UTF8.GetBytes(layout + list.Source + "|" +
                 (list.CoverData is { } data ? Digest(data) : "local")));
             if (previous?.Cover?.InputHash == input && Reuse(false) is { } unchanged) return unchanged;
             if (list.KeepCover && Reuse() is { } cached) return cached;
-            var (png, original) = PlaylistTile.Draw(list, range);
+            var (png, original) = PlaylistTile.Draw(list, range, page.Folder);
             if (!original && list.CoverData != null && Reuse() is { } existing) return existing;
             if (png.Length > Limit) return Reuse();
             return new(Name, Digest(png), original, input) { Data = png };

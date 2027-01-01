@@ -728,6 +728,17 @@ async Task CheckNativeSession(string work, string root)
     var watch = session.WatchAsync(http, stop.Token, allowPathFallback: false);
     Task<(long At, string Name, JsonElement Body)> Next() =>
         events.Reader.ReadAsync(stop.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+    // Two quick saves can share one filesystem time. Replace atomically so the
+    // watcher can never see an intermediate file with a different timestamp.
+    static void RewriteAtSameTime(string path, byte[] data)
+    {
+        var written = File.GetLastWriteTimeUtc(path);
+        var replacement = path + ".next";
+        File.WriteAllBytes(replacement, data);
+        File.SetLastWriteTimeUtc(replacement, written);
+        File.Move(replacement, path, overwrite: true);
+        if (File.GetLastWriteTimeUtc(path) != written) throw new IOException("Fixture timestamp was not preserved.");
+    }
     const int sampleCount = 30;
     long finalStamp = 0;
     try
@@ -771,9 +782,10 @@ async Task CheckNativeSession(string work, string root)
         Check(!events.Reader.TryPeek(out _), "Watcher ignores an interrupted save instead of pausing");
         File.WriteAllBytes(music, MusicSave(false, 201));
         Check((await Next()).Name == "pause", "A complete pause arrives without an importer event");
-        File.WriteAllBytes(music, MusicSave(true, 201));
+        RewriteAtSameTime(music, MusicSave(true, 201));
         var resume = await Next();
-        Check(resume.Name == "play" && !resume.Body.EnumerateObject().Any(), "Resume keeps the existing track position");
+        Check(resume.Name == "play" && !resume.Body.EnumerateObject().Any(),
+            "A same-timestamp resume keeps the existing track position");
         File.WriteAllBytes(music, MusicSave(true, 201, .18, false, true));
         var volume = await Next();
         var shuffle = await Next();
@@ -811,10 +823,16 @@ async Task CheckNativeSession(string work, string root)
         {
             File.WriteAllBytes(music, MusicSave(false, 201, .18, false, true));
             Check((await Next()).Name == "pause", "Pause remains available during a library swap");
-            File.WriteAllBytes(music, MusicSave(false, 201, .01, false, true));
+            var muted = MusicSave(false, 201, .01, false, true);
+            var muteAt = Stopwatch.GetTimestamp();
+            RewriteAtSameTime(music, muted);
             var mute = await Next();
             Check(mute.Name == "volume" && mute.Body.GetProperty("volume").GetInt32() == 0,
-                "A missing folder during a swap cannot swallow mute");
+                "A same-size, same-timestamp mute survives a library swap");
+            Console.WriteLine($"Same-timestamp mute to HTTP handler: {Stopwatch.GetElapsedTime(muteAt, mute.At).TotalMilliseconds:F1} ms");
+            RewriteAtSameTime(music, muted);
+            await Task.Delay(150);
+            Check(!events.Reader.TryPeek(out _), "A duplicate file notification never resends an unchanged mute");
             File.WriteAllBytes(music, MusicSave(true, 201, .18, false, true));
             File.AppendAllText(log, Decode(rows[13].Track.Bytes, DateTime.UtcNow));
             var restored = await Next();
@@ -863,9 +881,9 @@ async Task CheckNativeSession(string work, string root)
         File.WriteAllBytes(custom, CustomMusicSave.ReplaceAddress(EmptySave(), Path.Combine(work, "Real Music"))!);
         Check((await Next()).Name == "pause", "Switching to personal Custom music pauses Spotify even if the ID is reused");
 
-        File.WriteAllBytes(custom, CustomMusicSave.ReplaceAddress(EmptySave(), root)!);
+        RewriteAtSameTime(custom, CustomMusicSave.ReplaceAddress(EmptySave(), root)!);
         File.AppendAllText(log, Decode(rows[0].Track.Bytes, DateTime.UtcNow));
-        Check((await Next()).Name == "play", "Reimporting the generated library restores native controls");
+        Check((await Next()).Name == "play", "A same-timestamp reimport restores native controls");
         var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         handler.BeforePost = async (command, token) =>
         {

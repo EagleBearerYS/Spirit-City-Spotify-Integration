@@ -2,6 +2,20 @@ using System.Text.Json;
 
 static class ClearChecks
 {
+    private static FileStream LockFixture(string path)
+    {
+        // Windows can briefly scan a newly written WAV. Retry only the fixture's
+        // lock acquisition for ERROR_SHARING_VIOLATION, never the clear operation.
+        for (var attempt = 0; ; attempt++)
+        {
+            try { return File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None); }
+            catch (IOException e) when (e.HResult == unchecked((int)0x80070020) && attempt < 10)
+            {
+                Thread.Sleep(25);
+            }
+        }
+    }
+
     public static void Run(Action<bool, string> check)
     {
         var work = Directory.CreateTempSubdirectory("spirit-clear-");
@@ -62,7 +76,7 @@ static class ClearChecks
                     "A changed picture survives sign-out");
                 File.WriteAllBytes(picture, art);
             }
-            using (File.Open(wav, FileMode.Open, FileAccess.Read, FileShare.None))
+            using (LockFixture(wav))
                 check(Blocked(Clear) && File.Exists(wav), "Disconnect reports a locked recording for a later retry");
             check(Clear() is { Changed: true, Generic: true, Tracks: 12 } && !File.Exists(index) &&
                 !Directory.Exists(previous) && !Directory.Exists(Path.Combine(root, row.Playlist.Folder)) &&

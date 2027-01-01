@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Text.Json;
 
 static class LibraryChecks
@@ -181,6 +182,7 @@ static class LibraryChecks
         var root = Path.Combine(work, "Spotify");
         LibraryBuilder.Publish(work, [source]);
         NativeCover Read() => NativeLibrary.Load(root)!.Playlists.Single().Cover!;
+        TestTileLayout(work, source, NativeLibrary.Load(root)!.Playlists.Single(), check);
         var cover = Read();
         var file = Path.Combine(root, "Mix", NativeCover.Name);
         check(cover is { FromSpotify: false } && cover.Matches(file),
@@ -218,5 +220,78 @@ static class LibraryChecks
         try { LibraryBuilder.Publish(work, [source]); } catch (InvalidDataException) { protectedFile = true; }
         check(protectedFile && File.ReadAllBytes(file).SequenceEqual(changed),
             "A same-size edit to the cover is preserved on playlist rebuild");
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void TestTileLayout(string work, ImportPlaylist source, NativePlaylist page, Action<bool, string> check)
+    {
+        // The four colors make clipping, distortion and overlays visible after
+        // scaling to the size of a Custom tile in the 1382 × 778 game capture.
+        static byte[] Artwork(int w, int h)
+        {
+            using var b = new Bitmap(w, h);
+            using (var g = Graphics.FromImage(b))
+            {
+                g.FillRectangle(Brushes.Red, 0, 0, w / 2, h / 2);
+                g.FillRectangle(Brushes.Lime, w / 2, 0, w / 2, h / 2);
+                g.FillRectangle(Brushes.Blue, 0, h / 2, w / 2, h / 2);
+                g.FillRectangle(Brushes.Yellow, w / 2, h / 2, w / 2, h / 2);
+            }
+            using var png = new MemoryStream();
+            b.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+            return png.ToArray();
+        }
+        static Bitmap Tile(byte[] png)
+        {
+            using var input = new MemoryStream(png);
+            using var image = new Bitmap(input);
+            return new Bitmap(image, 166, 101);
+        }
+        static Rectangle Bounds(Bitmap tile, Rectangle area, Func<Color, bool> match)
+        {
+            var bounds = Rectangle.Empty;
+            for (int y = area.Top; y < area.Bottom; y++)
+                for (int x = area.Left; x < area.Right; x++)
+                    if (match(tile.GetPixel(x, y)))
+                    {
+                        var pixel = new Rectangle(x, y, 1, 1);
+                        bounds = bounds.IsEmpty ? pixel : Rectangle.Union(bounds, pixel);
+                    }
+            return bounds;
+        }
+        static Rectangle Art(Bitmap tile) => Bounds(tile, new Rectangle(90, 0, 76, 101),
+            c => Math.Max(c.R, Math.Max(c.G, c.B)) > 240 && Math.Min(c.R, Math.Min(c.G, c.B)) < 15);
+        var original = source with { CoverData = Artwork(256, 256) };
+        var root = Path.Combine(work, "Layout");
+        var single = page with { Folder = "Harbor at Dusk" };
+        var cover = NativeCover.Prepare(original, null, root, single)!;
+        using var tile = Tile(cover.Data!);
+        var art = Art(tile);
+        check(art.Width is >= 34 and <= 37 && Math.Abs(art.Width - art.Height) <= 1 &&
+              art.Top >= 2 && art.Bottom <= 40 && art.Right <= 160,
+            "A square cover stays above the one-line game title and clear of the play button");
+        check(tile.GetPixel(art.Left + 2, art.Top + 2).R > 245 && tile.GetPixel(art.Right - 3, art.Top + 2).G > 245 &&
+              tile.GetPixel(art.Left + 2, art.Bottom - 3).B > 245 && tile.GetPixel(art.Right - 3, art.Bottom - 3).R > 245,
+            "All four corners retain the supplied colors");
+
+        Directory.CreateDirectory(Path.Combine(root, single.Folder));
+        File.WriteAllBytes(Path.Combine(root, single.Folder, cover.File), cover.Data!);
+        var wrapped = single with { Folder = "A longer playlist name that wraps" };
+        var resized = NativeCover.Prepare(original, single with { Cover = cover }, root, wrapped)!;
+        using var multi = Tile(resized.Data!);
+        var smaller = Art(multi);
+        check(resized.InputHash != cover.InputHash && smaller.Width >= 25 && smaller.Bottom <= 31,
+            "Renaming a folder for a wrapped title invalidates the cached layout");
+        foreach (var (w, h, range) in new[] { (256, 128, "1–100"), (128, 256, "4901–5000") })
+        {
+            using var numbered = Tile(PlaylistTile.Draw(source with { CoverData = Artwork(w, h) }, range).Png);
+            var image = Art(numbered);
+            var icon = Bounds(numbered, new Rectangle(12, 5, 34, 31), c => c.GetBrightness() > .85);
+            var label = Bounds(numbered, new Rectangle(0, 68, 166, 33), c => c.GetBrightness() > .70);
+            check(Math.Abs(image.Width * h - image.Height * w) <= 2 * Math.Max(w, h) &&
+                  image.Bottom <= 40 && icon.Width >= 19 && label.Width >= (range.Length > 5 ? 55 : 27) &&
+                  label.Left >= 10 && label.Right < 117 && label.Bottom < 97,
+                $"The full {w} × {h} cover, attribution and {range} range fit outside the controls");
+        }
     }
 }
